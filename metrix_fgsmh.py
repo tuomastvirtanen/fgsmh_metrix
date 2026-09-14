@@ -199,52 +199,52 @@ def main():
         event_headers = "".join([f"{'K'+str(i+1):>5}" for i in range(len(event_names))])
         
         # 1. TAULUKKO: VANHA PISTELASKU
-        v_header = f"{'SIJA':<5} {'PELAAJA':<20} | {event_headers} {'LKM':>4} {'YHT':>5}"
-        print("\n" + "=" * len(v_header))
-        print(f" VANHA PISTELASKU  ({GREEN}Vihreä = 8 parasta{RESET} | {RED}Punainen = Huonoin laskettava{RESET})")
-        print("=" * len(v_header))
-        print(v_header)
-        print("-" * len(v_header))
+        # v_header = f"{'SIJA':<5} {'PELAAJA':<20} | {event_headers} {'LKM':>4} {'YHT':>5}"
+        # print("\n" + "=" * len(v_header))
+        # print(f" VANHA PISTELASKU  ({GREEN}Vihreä = 8 parasta{RESET} | {RED}Punainen = Huonoin laskettava{RESET})")
+        # print("=" * len(v_header))
+        # print(v_header)
+        # print("-" * len(v_header))
         
-        for _, row in df_sarjataulukko.iterrows():
-            u_id = row['UserID']
-            line = f"{int(row['Sarjasijoitus']):<5} {row['Nimi'][:20]:<20} | "
+        # for _, row in df_sarjataulukko.iterrows():
+        #     u_id = row['UserID']
+        #     line = f"{int(row['Sarjasijoitus']):<5} {row['Nimi'][:20]:<20} | "
             
-            # Kerätään kaikki pelaajan saamat pisteet sanakirjaan
-            event_points = {}
-            for event in event_names:
-                original_score = df_tulokset.loc[df_tulokset['UserID'] == u_id, event].values[0]
-                if pd.notna(original_score):
-                    event_points[event] = float(row[f"Pisteet: {event}"])
+        #     # Kerätään kaikki pelaajan saamat pisteet sanakirjaan
+        #     event_points = {}
+        #     for event in event_names:
+        #         original_score = df_tulokset.loc[df_tulokset['UserID'] == u_id, event].values[0]
+        #         if pd.notna(original_score):
+        #             event_points[event] = float(row[f"Pisteet: {event}"])
             
-            # Tunnistetaan top 8 ja niistä huonoin(huonoimmat)
-            top_8_events = sorted(event_points.items(), key=lambda x: x[1], reverse=True)[:8]
-            top_8_names = [e[0] for e in top_8_events]
+        #     # Tunnistetaan top 8 ja niistä huonoin(huonoimmat)
+        #     top_8_events = sorted(event_points.items(), key=lambda x: x[1], reverse=True)[:8]
+        #     top_8_names = [e[0] for e in top_8_events]
             
-            lowest_top_8_score = min([e[1] for e in top_8_events]) if top_8_events else None
+        #     lowest_top_8_score = min([e[1] for e in top_8_events]) if top_8_events else None
             
-            for event in event_names:
-                if event in event_points:
-                    p_val = event_points[event]
-                    p_str = f"{int(p_val):>5}"
+        #     for event in event_names:
+        #         if event in event_points:
+        #             p_val = event_points[event]
+        #             p_str = f"{int(p_val):>5}"
                     
-                    if event in top_8_names and p_val == lowest_top_8_score:
-                        line += f"{RED}{p_str}{RESET}"
-                    elif event in top_8_names:
-                        line += f"{GREEN}{p_str}{RESET}"
-                    else:
-                        line += p_str
-                else:
-                    line += f"{'-':>5}"
+        #             if event in top_8_names and p_val == lowest_top_8_score:
+        #                 line += f"{RED}{p_str}{RESET}"
+        #             elif event in top_8_names:
+        #                 line += f"{GREEN}{p_str}{RESET}"
+        #             else:
+        #                 line += p_str
+        #         else:
+        #             line += f"{'-':>5}"
                     
-            line += f" {int(row['Osallistumiset_yht']):>4} {int(row['Kokonaispisteet']):>5}"
-            print(line)
-        print("-" * len(v_header))
+        #     line += f" {int(row['Osallistumiset_yht']):>4} {int(row['Kokonaispisteet']):>5}"
+        #     print(line)
+        # print("-" * len(v_header))
 
         # 2. TAULUKKO: UUSI PISTELASKU
         u_header = f"{'SIJA':<5} {'PELAAJA':<20} | {event_headers} {'LKM':>4} {'YHT':>5}"
         print("\n" + "=" * len(u_header))
-        print(f" UUSI SÄÄNTÖ (101-1)  ({GREEN}Vihreä = 8 parasta{RESET} | {RED}Punainen = Huonoin laskettava{RESET})")
+        print(f" UUSI SÄÄNTÖ (101-1)  ({GREEN}Vihreä = 8 parasta{RESET} | {RED}Punainen = Huonoin laskettava{RESET} | Harmaa = Ei laskennassa{RESET})")
         print("=" * len(u_header))
         print(u_header)
         print("-" * len(u_header))
