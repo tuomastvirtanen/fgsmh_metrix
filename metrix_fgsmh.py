@@ -165,9 +165,8 @@ def laske_uudet_pisteet(df, event_columns, max_events=8):
 
 def main():
     nayta_logo()
-    kisa_id = input("Syötä Metrix Competition ID: ").strip()
-    if not kisa_id: 
-        return
+    # tässä annetaan käyttäjältä Metrix Competition ID, oletuksena 3683971 eli Q3/2026
+    kisa_id = input("Syötä Metrix Competition ID: ").strip() or "3683971"
 
     json_data = hae_metrix_data(kisa_id)
     if not json_data or 'Competition' not in json_data:
