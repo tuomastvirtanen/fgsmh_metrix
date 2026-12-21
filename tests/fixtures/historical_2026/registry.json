@@ -1,0 +1,68 @@
+{
+  "metadata": {
+    "competition_year": 2026,
+    "purpose": "Historical Metrix competition registry for test provenance only; not a production config",
+    "source": "Disc Golf Metrix Competition API",
+    "verified_at": "2026-12-20",
+    "player_data_included": false
+  },
+  "competitions": {
+    "Q1": {
+      "metrix_id": 3519469,
+      "name": "FGSMH 2026/Q1",
+      "type": "series",
+      "date_range": ["2025-12-29", "2026-03-28"],
+      "result_source": "TourResults.EventResults"
+    },
+    "Q2": {
+      "metrix_id": 3557960,
+      "name": "FGSMH 2026/Q2",
+      "type": "series",
+      "date_range": ["2026-03-30", "2026-06-27"],
+      "result_source": "TourResults.EventResults",
+      "historical_overlap": {
+        "event_id": 3557984,
+        "name": "FGSMH 2026/Q2 -> 8. Vuosikokous 19.5.2026",
+        "included_in_2026_q2": true
+      }
+    },
+    "Q3": {
+      "metrix_id": 3683971,
+      "name": "FGSMH 2026/Q3",
+      "type": "series",
+      "date_range": ["2026-06-29", "2026-09-26"],
+      "result_source": "TourResults.EventResults"
+    },
+    "Q4": {
+      "metrix_id": 3788591,
+      "name": "FGSMH Q4/2026",
+      "type": "series",
+      "date_range": ["2026-09-28", "2026-12-21"],
+      "result_source": "TourResults.EventResults",
+      "note": "The last listed event returned results dated 2026-12-20; completion status requires human confirmation."
+    },
+    "VUOSIKOKOUS": {
+      "metrix_id": 3557984,
+      "name": "FGSMH 2026/Q2 -> 8. Vuosikokous 19.5.2026",
+      "type": "single",
+      "date": "2026-05-19",
+      "result_source": "Results.Place"
+    },
+    "SJOGREN": {
+      "metrix_id": 3536676,
+      "name": "FGSMH Sjögren Tour 2026",
+      "type": "single",
+      "date_range": ["2026-06-04", "2026-06-07"],
+      "result_metrix_id": 3536677,
+      "result_source": "Main competition TourResults.Place"
+    },
+    "MEIKKU": {
+      "metrix_id": 3798596,
+      "name": "FGSMH Meikku Challenge XIV 2026",
+      "type": "single",
+      "date_range": ["2026-10-16", "2026-10-17"],
+      "subcompetition_ids": [3798599, 3798601, 3798603],
+      "result_source": "Accepted SubCompetitions rounds"
+    }
+  }
+}

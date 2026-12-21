@@ -1,0 +1,49 @@
+{
+  "metadata": {
+    "competition_year": 2026,
+    "fixture_kind": "synthetic_regression",
+    "metrix_id": null,
+    "source": "Hand-authored scores; no Metrix API response or real player data",
+    "retrieved_at": null,
+    "ruleset": "Historical 2026 101-1 implementation baseline",
+    "classification": "non-official synthetic test data"
+  },
+  "event_columns": ["K1", "K2", "K3"],
+  "players": [
+    {
+      "UserID": "synthetic-01",
+      "Nimi": "Player A",
+      "K1": 40,
+      "K2": 30,
+      "K3": null
+    },
+    {
+      "UserID": "synthetic-02",
+      "Nimi": "Player B",
+      "K1": 40,
+      "K2": 50,
+      "K3": 10
+    },
+    {
+      "UserID": "synthetic-03",
+      "Nimi": "Player C",
+      "K1": 50,
+      "K2": 40,
+      "K3": 20
+    },
+    {
+      "UserID": "synthetic-04",
+      "Nimi": "Player D",
+      "K1": 60,
+      "K2": 60,
+      "K3": 30
+    },
+    {
+      "UserID": "synthetic-05",
+      "Nimi": "Player E",
+      "K1": 70,
+      "K2": null,
+      "K3": 40
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+{
+  "metadata": {
+    "competition_year": 2026,
+    "metrix_id": 3798596,
+    "source": "User-supplied Meikku acceptance criteria; intermediate player scores are synthetic",
+    "retrieved_at": null,
+    "ruleset": "Historical completed-round totals; synthetic DNF placement projected under confirmed 2027 rules",
+    "classification": "anonymized synthetic regression, not an official full competition result"
+  },
+  "competition": {
+    "Results": [],
+    "SubCompetitions": [
+      {
+        "Results": [
+          {"UserID": "synthetic-01", "Name": "Player 01", "Sum": 39, "DNF": "0"},
+          {"UserID": "synthetic-02", "Name": "Player 02", "Sum": 40, "DNF": "0"},
+          {"UserID": "synthetic-03", "Name": "Player 03", "Sum": 42, "DNF": "0"},
+          {"UserID": "synthetic-04", "Name": "Player 04", "Sum": 44, "DNF": "0"},
+          {"UserID": "synthetic-05", "Name": "Player 05", "Sum": 46, "DNF": "0"},
+          {"UserID": "synthetic-06", "Name": "Player 06", "Sum": 50, "DNF": "0"},
+          {"UserID": "synthetic-07", "Name": "Player 07", "Sum": 48, "DNF": "0"},
+          {"UserID": "synthetic-dnf-01", "Name": "Player DNF 01", "Sum": 52, "DNF": "0"},
+          {"UserID": "synthetic-dnf-02", "Name": "Player DNF 02", "Sum": 54, "DNF": "0"}
+        ]
+      },
+      {
+        "Results": [
+          {"UserID": "synthetic-01", "Name": "Player 01", "Sum": 45, "DNF": "0"},
+          {"UserID": "synthetic-02", "Name": "Player 02", "Sum": 45, "DNF": "0"},
+          {"UserID": "synthetic-03", "Name": "Player 03", "Sum": 45, "DNF": "0"},
+          {"UserID": "synthetic-04", "Name": "Player 04", "Sum": 45, "DNF": "0"},
+          {"UserID": "synthetic-05", "Name": "Player 05", "Sum": 45, "DNF": "0"},
+          {"UserID": "synthetic-06", "Name": "Player 06", "Sum": 45, "DNF": "0"},
+          {"UserID": "synthetic-07", "Name": "Player 07", "Sum": 47, "DNF": "0"},
+          {"UserID": "synthetic-dnf-01", "Name": "Player DNF 01", "Sum": 0, "DNF": "2", "Place": 26},
+          {"UserID": "synthetic-dnf-02", "Name": "Player DNF 02", "Sum": 0, "DNF": "2", "Place": 26}
+        ]
+      },
+      {
+        "Results": [
+          {"UserID": "synthetic-01", "Name": "Player 01", "Sum": 45, "DNF": "0"},
+          {"UserID": "synthetic-02", "Name": "Player 02", "Sum": 45, "DNF": "0"},
+          {"UserID": "synthetic-03", "Name": "Player 03", "Sum": 45, "DNF": "0"},
+          {"UserID": "synthetic-04", "Name": "Player 04", "Sum": 45, "DNF": "0"},
+          {"UserID": "synthetic-05", "Name": "Player 05", "Sum": 45, "DNF": "0"},
+          {"UserID": "synthetic-06", "Name": "Player 06", "Sum": 45, "DNF": "0"},
+          {"UserID": "synthetic-07", "Name": "Player 07", "Sum": 47, "DNF": "0"},
+          {"UserID": "synthetic-dnf-01", "Name": "Player DNF 01", "Sum": 0, "DNF": "2", "Place": 26},
+          {"UserID": "synthetic-dnf-02", "Name": "Player DNF 02", "Sum": 0, "DNF": "2", "Place": 26}
+        ]
+      }
+    ]
+  }
+}

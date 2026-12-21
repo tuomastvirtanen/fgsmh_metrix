@@ -1,10 +1,1157 @@
 #!/usr/bin/env python3
 # Seuran pistelasku
 import html
+import argparse
+import json
 import os
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
 
 import pandas as pd
 import requests
+
+
+CONFIG_DIR = Path("config")
+SCORING_2027_PATH = CONFIG_DIR / "scoring_2027.json"
+COMPETITIONS_2027_PATH = CONFIG_DIR / "competitions_2027.json"
+DATA_DIR = Path("data") / "2027"
+EXCEL_EXPORT_DIR = Path("excel-export")
+
+
+def lue_json_tiedosto(tiedostopolku):
+    """Lukee JSON-tiedoston ja palauttaa objektin."""
+    try:
+        with open(tiedostopolku, "r", encoding="utf-8") as tiedosto:
+            return json.load(tiedosto)
+    except FileNotFoundError as exc:
+        raise ValueError(f"Tiedostoa ei löytynyt: {tiedostopolku}") from exc
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"Epäkelpo JSON-tiedosto {tiedostopolku}: {exc}"
+        ) from exc
+
+
+def validoi_pistekonfiguraatio(config):
+    """Validoi vuoden 2027 Pro Tour -pistekonfiguraation."""
+    required_keys = {
+        "season",
+        "scoring_system",
+        "placement_points",
+        "default_finish_points",
+        "non_participation_points",
+    }
+    if not isinstance(config, dict):
+        raise ValueError("Pistekonfiguraation tulee olla JSON-objekti")
+    missing = required_keys - config.keys()
+    if missing:
+        raise ValueError(
+            "Pistekonfiguraatiosta puuttuu kentät: " + ", ".join(sorted(missing))
+        )
+    if config["season"] != 2027:
+        raise ValueError("Pistekonfiguraation kausi ei ole 2027")
+    if config["scoring_system"] != "unified":
+        raise ValueError("Pistekonfiguraation scoring_system on virheellinen")
+
+    placement_points = config["placement_points"]
+    if not isinstance(placement_points, dict):
+        raise ValueError("placement_points tulee olla JSON-objekti")
+    if set(placement_points) != {str(place) for place in range(1, 41)}:
+        raise ValueError("placement_points tulee sisältää tasan sijat 1–40")
+    if any(
+        isinstance(points, bool)
+        or not isinstance(points, int)
+        or points < 0
+        for points in placement_points.values()
+    ):
+        raise ValueError("Sijoituspisteiden tulee olla ei-negatiivisia kokonaislukuja")
+
+    for key in ("default_finish_points", "non_participation_points"):
+        value = config[key]
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"{key} tulee olla ei-negatiivinen kokonaisluku")
+    return config
+
+
+def lue_pistekonfiguraatio(tiedostopolku=SCORING_2027_PATH):
+    return validoi_pistekonfiguraatio(lue_json_tiedosto(tiedostopolku))
+
+
+def validoi_kilpailurekisteri(config):
+    """Validoi vuoden 2027 kilpailurekisterin."""
+    if not isinstance(config, dict):
+        raise ValueError("Kilpailurekisterin tulee olla JSON-objekti")
+    if config.get("season") != 2027:
+        raise ValueError("Kilpailurekisterin kausi ei ole 2027")
+
+    competitions = config.get("competitions")
+    if not isinstance(competitions, dict):
+        raise ValueError("competitions tulee olla JSON-objekti")
+
+    expected_events = {
+        "Q1",
+        "Q2",
+        "Q3",
+        "Q4",
+        "VUOSIKOKOUS",
+        "SJOGREN",
+        "MEIKKU",
+    }
+    if set(competitions) != expected_events:
+        raise ValueError(
+            "Kilpailurekisterissä tulee olla tasan seitsemän vaadittua osakilpailua"
+        )
+
+    default_competition = config.get("default_competition")
+    if default_competition not in competitions:
+        raise ValueError("default_competition ei viittaa rekisterin kilpailuun")
+
+    seen_ids = set()
+    valid_types = {"series", "single"}
+    valid_statuses = {"upcoming", "ongoing", "completed", "cancelled"}
+    for event_id, competition in competitions.items():
+        if not isinstance(competition, dict):
+            raise ValueError(f"Kilpailun {event_id} asetusten tulee olla JSON-objekti")
+        if competition.get("type") not in valid_types:
+            raise ValueError(f"Kilpailun {event_id} type on virheellinen")
+        if competition.get("status") not in valid_statuses:
+            raise ValueError(f"Kilpailun {event_id} status on virheellinen")
+        cancelled_event_ids = competition.get("cancelled_event_ids", [])
+        if not isinstance(cancelled_event_ids, list):
+            raise ValueError(
+                f"Kilpailun {event_id} cancelled_event_ids tulee olla lista"
+            )
+        if cancelled_event_ids and competition.get("type") != "series":
+            raise ValueError(
+                f"Kilpailun {event_id} cancelled_event_ids kuuluu vain sarjakilpailuun"
+            )
+        if any(
+            isinstance(cancelled_id, bool)
+            or not isinstance(cancelled_id, int)
+            or cancelled_id <= 0
+            for cancelled_id in cancelled_event_ids
+        ):
+            raise ValueError(
+                f"Kilpailun {event_id} cancelled_event_ids sisältää virheellisen tunnuksen"
+            )
+        if len(cancelled_event_ids) != len(set(cancelled_event_ids)):
+            raise ValueError(
+                f"Kilpailun {event_id} cancelled_event_ids sisältää saman tunnuksen kahdesti"
+            )
+
+        metrix_id = competition.get("metrix_id")
+        if metrix_id is not None:
+            if isinstance(metrix_id, bool) or not isinstance(metrix_id, int):
+                raise ValueError(
+                    f"Kilpailun {event_id} metrix_id tulee olla kokonaisluku tai null"
+                )
+            if metrix_id <= 0:
+                raise ValueError(f"Kilpailun {event_id} metrix_id tulee olla positiivinen")
+            if metrix_id in seen_ids:
+                raise ValueError(
+                    f"Metrix ID {metrix_id} on määritelty useammalle osakilpailulle"
+                )
+            seen_ids.add(metrix_id)
+        result_metrix_id = competition.get("result_metrix_id")
+        if result_metrix_id is not None and (
+            isinstance(result_metrix_id, bool)
+            or not isinstance(result_metrix_id, int)
+            or result_metrix_id <= 0
+        ):
+            raise ValueError(
+                f"Kilpailun {event_id} result_metrix_id tulee olla positiivinen kokonaisluku"
+            )
+    return config
+
+
+def lue_kilpailurekisteri(tiedostopolku=COMPETITIONS_2027_PATH):
+    return validoi_kilpailurekisteri(lue_json_tiedosto(tiedostopolku))
+
+
+def tunnista_pro_tour_kisa(kilpailu_id, rekisteri):
+    """Palauttaa osakilpailun tunnuksen Metrix ID:n perusteella."""
+    try:
+        metrix_id = int(kilpailu_id)
+    except (TypeError, ValueError):
+        return None
+
+    for event_id, competition in rekisteri["competitions"].items():
+        if competition["metrix_id"] == metrix_id:
+            return event_id
+    return None
+
+
+def sarjan_poissuljettavat_tapahtumat(rekisteri, event_id):
+    """Palauttaa sarjasta rekisterin ja kauden sääntöjen mukaan pois jätettävät Metrix-ID:t."""
+    competition = rekisteri.get("competitions", {}).get(event_id, {})
+    excluded = set(competition.get("cancelled_event_ids", []))
+    if rekisteri.get("season") == 2027 and event_id == "Q2":
+        annual = rekisteri.get("competitions", {}).get("VUOSIKOKOUS", {})
+        annual_id = annual.get("metrix_id")
+        if (
+            annual.get("type") == "single"
+            and isinstance(annual_id, int)
+            and not isinstance(annual_id, bool)
+            and annual_id > 0
+        ):
+            excluded.add(annual_id)
+    return excluded
+
+
+def _metrix_kilpailutila(player):
+    """Muuntaa Metrixin DNF-kentän tunnetuksi pelaajatilaksi."""
+    if "DNF" not in player:
+        return "UNKNOWN", None
+
+    raw_status = player["DNF"]
+    if isinstance(raw_status, bool):
+        return "UNKNOWN", raw_status
+    if raw_status is None or raw_status in (0, "0"):
+        return "FINISHED", raw_status
+    if isinstance(raw_status, str):
+        normalized = raw_status.strip().upper()
+        if normalized in {"DNF", "DNS"}:
+            return normalized, raw_status
+        if normalized == "DQ":
+            return "DSQ", raw_status
+        if normalized == "2":
+            return "DNF", raw_status
+    elif raw_status == 2:
+        return "DNF", raw_status
+    return "UNKNOWN", raw_status
+
+
+def _koosta_kierrosten_kilpailutila(user_id, totals, withdrawals):
+    """Määrittää kokonaiskilpailun tilan alikierrosten tilatietojen perusteella."""
+    round_states = [
+        row.get("status", "UNKNOWN")
+        for row in withdrawals.get(user_id, [])
+    ]
+    if "UNKNOWN" in round_states:
+        return "UNKNOWN"
+    if "DSQ" in round_states:
+        return "DSQ"
+    if "DNF" in round_states:
+        return "DNF"
+    if "DNS" in round_states:
+        return "DNF" if user_id in totals else "DNS"
+    if user_id in totals:
+        return "FINISHED"
+    return "UNKNOWN"
+
+
+def laske_pro_tour_pisteet(sijoitus, pistekonfiguraatio):
+    """Laskee yhden Pro Tour -suorituksen pisteet hyväksytyn sijoituksen perusteella."""
+    if sijoitus is None or isinstance(sijoitus, bool):
+        return None
+    if isinstance(sijoitus, str):
+        try:
+            sijoitus = float(sijoitus)
+        except ValueError:
+            return None
+    if isinstance(sijoitus, float):
+        if not sijoitus.is_integer():
+            return None
+        sijoitus = int(sijoitus)
+    if not isinstance(sijoitus, int):
+        return None
+    if sijoitus <= 0:
+        return None
+
+    if sijoitus <= 40:
+        return pistekonfiguraatio["placement_points"][str(sijoitus)]
+    return pistekonfiguraatio["default_finish_points"]
+
+
+def laske_pro_tour_kilpailun_pisteet(pelaajasijoitukset, pistekonfiguraatio):
+    """Laskee pisteet jokaiselle UserID:lle yhdestä kilpailusta.
+
+    Puuttuva tai virheellinen sijoitus ei tuota hyväksyttyä kilpailusuoritusta
+    eikä sitä käsitellä 25 pisteen tuloksena.
+    """
+    points_by_user_id = {}
+    for player in pelaajasijoitukset:
+        if not isinstance(player, dict):
+            continue
+        user_id = player.get("user_id")
+        if user_id is None:
+            continue
+        user_id = str(user_id)
+        if not user_id:
+            continue
+        points = laske_pro_tour_pisteet(
+            player.get("rank"),
+            pistekonfiguraatio,
+        )
+        if points is not None:
+            points_by_user_id[user_id] = points
+    return points_by_user_id
+
+
+def validoi_tulosaineisto(data):
+    """Validoi tallennettavan Pro Tour -kilpailuaineiston."""
+    required_keys = {
+        "season",
+        "event_id",
+        "metrix_id",
+        "status",
+        "fetched_at",
+        "players",
+    }
+    if not isinstance(data, dict):
+        raise ValueError("Tulosaineiston tulee olla JSON-objekti")
+    missing = required_keys - data.keys()
+    if missing:
+        raise ValueError(
+            "Tulosaineistosta puuttuu kentät: " + ", ".join(sorted(missing))
+        )
+    if data["season"] != 2027:
+        raise ValueError("Tulosaineiston kausi ei ole 2027")
+    if not isinstance(data["event_id"], str) or not data["event_id"]:
+        raise ValueError("Tulosaineiston event_id on virheellinen")
+    if (
+        isinstance(data["metrix_id"], bool)
+        or not isinstance(data["metrix_id"], int)
+        or data["metrix_id"] <= 0
+    ):
+        raise ValueError("Tulosaineiston metrix_id on virheellinen")
+    result_metrix_id = data.get("result_metrix_id")
+    if result_metrix_id is not None and (
+        isinstance(result_metrix_id, bool)
+        or not isinstance(result_metrix_id, int)
+        or result_metrix_id <= 0
+    ):
+        raise ValueError("Tulosaineiston result_metrix_id on virheellinen")
+    if data["status"] not in {"upcoming", "ongoing", "completed", "cancelled"}:
+        raise ValueError("Tulosaineiston status on virheellinen")
+    if not isinstance(data["fetched_at"], str):
+        raise ValueError("Tulosaineiston fetched_at on virheellinen")
+    try:
+        datetime.fromisoformat(data["fetched_at"].replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("Tulosaineiston fetched_at ei ole kelvollinen aikaleima") from exc
+
+    players = data["players"]
+    if not isinstance(players, list) or not players:
+        raise ValueError("Tulosaineistossa ei ole hyväksyttyjä pelaajarivejä")
+
+    seen_user_ids = set()
+    for player in players:
+        if not isinstance(player, dict):
+            raise ValueError("Pelaajarivin tulee olla JSON-objekti")
+        if not {"user_id", "name", "rank"} <= player.keys():
+            raise ValueError("Pelaajariviltä puuttuu user_id, name tai rank")
+
+        user_id = player["user_id"]
+        if not isinstance(user_id, str) or not user_id:
+            raise ValueError("Pelaajan UserID on puuttuva tai virheellinen")
+        if user_id in seen_user_ids:
+            raise ValueError(f"Pelaajan UserID {user_id} esiintyy tulosaineistossa kahdesti")
+        seen_user_ids.add(user_id)
+
+        if not isinstance(player["name"], str) or not player["name"]:
+            raise ValueError("Pelaajan nimi on puuttuva")
+
+        rank = player["rank"]
+        player_status = player.get("status")
+        if player_status is None:
+            player_status = (
+                "DNF"
+                if rank is None and player.get("withdrawals")
+                else "FINISHED"
+            )
+        if player_status not in {"FINISHED", "DNF", "DNS", "DSQ", "UNKNOWN"}:
+            raise ValueError("Pelaajan kilpailutila on virheellinen")
+        withdrawals = player.get("withdrawals")
+        if rank is None:
+            if player_status == "FINISHED":
+                raise ValueError("Hyväksytyltä pelaajalta puuttuu kilpailusijoitus")
+            if player_status == "DNF" and (
+                not isinstance(withdrawals, list) or not withdrawals
+            ):
+                raise ValueError("Keskeyttäneeltä pelaajalta puuttuu keskeytystiedot")
+        elif (
+            isinstance(rank, bool)
+            or not isinstance(rank, int)
+            or rank <= 0
+        ):
+            raise ValueError("Pelaajan kilpailusijoitus on virheellinen")
+        elif player_status in {"DNS", "DSQ", "UNKNOWN"}:
+            raise ValueError(
+                f"{player_status}-tilassa olevalle pelaajalle ei voi asettaa sijoitusta"
+            )
+    return data
+
+
+def lue_tulosaineisto(tiedostopolku):
+    """Lukee ja validoi yhden kilpailun paikallisen tulosaineiston."""
+    data = lue_json_tiedosto(tiedostopolku)
+    return validoi_tulosaineisto(data)
+
+
+def tallenna_tulosaineisto(data, data_dir=DATA_DIR):
+    """Tallentaa tulosaineiston atomisesti osakilpailukohtaiseen tiedostoon."""
+    validoi_tulosaineisto(data)
+    data_dir = Path(data_dir)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    target = data_dir / f"{data['event_id']}.json"
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=data_dir,
+            prefix=f".{data['event_id']}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            json.dump(data, temporary, ensure_ascii=False, indent=2)
+            temporary.write("\n")
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.replace(temporary_path, target)
+        temporary_path = None
+    finally:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink()
+            except FileNotFoundError:
+                pass
+    return target
+
+
+def _muodosta_tulosaineisto(
+    event_id,
+    metrix_id,
+    status,
+    players,
+    result_metrix_id=None,
+):
+    data = {
+        "season": 2027,
+        "event_id": event_id,
+        "metrix_id": metrix_id,
+        "status": status,
+        "fetched_at": datetime.now(timezone.utc).isoformat(),
+        "players": players,
+    }
+    if result_metrix_id is not None and result_metrix_id != metrix_id:
+        data["result_metrix_id"] = result_metrix_id
+    return data
+
+
+def muodosta_sarjakilpailun_tulosaineisto(
+    event_id,
+    metrix_id,
+    status,
+    sarjataulukko,
+):
+    """Muodostaa tulosaineiston kvartaalin 101–1-SarjaSijoitus-rivistä."""
+    if not isinstance(sarjataulukko, pd.DataFrame) or sarjataulukko.empty:
+        raise ValueError("Sarjakilpailun tulosaineisto on puutteellinen")
+    required_columns = {"UserID", "Nimi", "SarjaSijoitus"}
+    missing = required_columns - set(sarjataulukko.columns)
+    if missing:
+        raise ValueError(
+            "Sarjakilpailun tulosaineistosta puuttuu sarakkeet: "
+            + ", ".join(sorted(missing))
+        )
+
+    players = []
+    seen_user_ids = set()
+    for _, row in sarjataulukko.iterrows():
+        user_id = row["UserID"]
+        if pd.isna(user_id):
+            raise ValueError("Sarjakilpailun tulosaineistossa on puuttuva UserID")
+        user_id = str(user_id).strip()
+        if not user_id or user_id == "0":
+            raise ValueError("Sarjakilpailun tulosaineistossa on puuttuva UserID")
+        if user_id in seen_user_ids:
+            raise ValueError(f"Pelaajan UserID {user_id} esiintyy kahdesti")
+        seen_user_ids.add(user_id)
+
+        name = row["Nimi"]
+        if pd.isna(name) or not str(name).strip():
+            raise ValueError("Sarjakilpailun tulosaineistossa on puuttuva pelaajan nimi")
+        rank = row["SarjaSijoitus"]
+        if isinstance(rank, bool) or pd.isna(rank):
+            raise ValueError("Sarjakilpailun tulosaineistossa on virheellinen sijoitus")
+        rank_float = float(rank)
+        if not rank_float.is_integer():
+            raise ValueError("Sarjakilpailun tulosaineistossa on virheellinen sijoitus")
+        rank = int(rank_float)
+        if rank <= 0:
+            raise ValueError("Sarjakilpailun tulosaineistossa on virheellinen sijoitus")
+
+        players.append(
+            {
+                "user_id": user_id,
+                "name": str(name).strip(),
+                "rank": rank,
+            }
+        )
+
+    data = _muodosta_tulosaineisto(
+        event_id,
+        metrix_id,
+        status,
+        players,
+    )
+    return validoi_tulosaineisto(data)
+
+
+def _muodosta_suorat_tulossijoitukset(results, allow_missing_user_id):
+    rows = []
+    seen_user_ids = set()
+    accepted = []
+    dnfs = []
+    non_scoring = []
+    for player in results:
+        if not isinstance(player, dict):
+            raise ValueError("Yksittäisen kilpailun pelaajarivi on virheellinen")
+        raw_user_id = player.get("UserID")
+        if raw_user_id is None or isinstance(raw_user_id, bool):
+            if allow_missing_user_id:
+                continue
+            raise ValueError("Yksittäisen kilpailun tulosaineistossa on puuttuva UserID")
+        user_id = str(raw_user_id).strip()
+        if not user_id or user_id == "0":
+            if allow_missing_user_id:
+                continue
+            raise ValueError("Yksittäisen kilpailun tulosaineistossa on puuttuva UserID")
+        if user_id in seen_user_ids:
+            raise ValueError(f"Pelaajan UserID {user_id} esiintyy kahdesti")
+        seen_user_ids.add(user_id)
+
+        name = player.get("Name") or player.get("Nimi")
+        if name is None or not str(name).strip():
+            raise ValueError("Yksittäisen kilpailun tulosaineistossa on puuttuva pelaajan nimi")
+
+        status, raw_status = _metrix_kilpailutila(player)
+        place = player.get("Place")
+        try:
+            place_number = float(place)
+        except (TypeError, ValueError):
+            place_number = None
+        if (
+            place_number is not None
+            and (not place_number.is_integer() or place_number <= 0)
+        ):
+            place_number = None
+        parsed_place = int(place_number) if place_number is not None else None
+        if status == "FINISHED" and parsed_place is None:
+            status = "UNKNOWN"
+
+        if status == "FINISHED":
+            accepted.append(
+                {
+                    "user_id": user_id,
+                    "name": str(name).strip(),
+                    "rank": parsed_place,
+                }
+            )
+        elif status == "DNF":
+            row = {
+                "user_id": user_id,
+                "name": str(name).strip(),
+                "status": status,
+                "metrix_status": raw_status,
+                "sum": player.get("Sum"),
+                "place": place,
+                "rank": None,
+            }
+            row["withdrawals"] = [
+                {
+                    "dnf": str(raw_status),
+                    "sum": player.get("Sum"),
+                    "place": place,
+                    "round_id": None,
+                }
+            ]
+            dnfs.append(row)
+        else:
+            if (
+                status == "UNKNOWN"
+                and parsed_place is None
+                and player.get("Sum") is None
+            ):
+                continue
+            row = {
+                "user_id": user_id,
+                "name": str(name).strip(),
+                "status": status,
+                "metrix_status": raw_status,
+                "sum": player.get("Sum"),
+                "place": place,
+                "rank": None,
+            }
+            non_scoring.append(row)
+
+    if not accepted and not dnfs and not non_scoring:
+        raise ValueError("Yksittäisen kilpailun tulosaineisto on puutteellinen")
+    dnf_rank = (
+        max(len(accepted) + 1, max(player["rank"] for player in accepted) + 1)
+        if accepted
+        else None
+    )
+    for player in dnfs:
+        player["rank"] = dnf_rank
+
+    rows.extend(accepted)
+    rows.extend(dnfs)
+    rows.extend(non_scoring)
+    rows.sort(
+        key=lambda player: (
+            player["rank"] is None,
+            player["rank"] or 0,
+            player["user_id"],
+        )
+    )
+    return rows
+
+
+def muodosta_yksittaisen_kilpailun_tulosaineisto(
+    event_id,
+    metrix_id,
+    status,
+    competition,
+    result_metrix_id=None,
+):
+    """Muodostaa yksittäiskilpailun sijoitukset ja pelaajatilat Metrix-aineistosta."""
+    if not isinstance(competition, dict):
+        raise ValueError("Yksittäisen kilpailun tulosaineisto on puutteellinen")
+    results = competition.get("Results")
+    tour_results = competition.get("TourResults")
+    subcompetitions = competition.get("SubCompetitions")
+    has_final_results = (
+        isinstance(tour_results, list) and bool(tour_results)
+    ) or (isinstance(results, list) and bool(results))
+    if (
+        isinstance(subcompetitions, list)
+        and subcompetitions
+        and not has_final_results
+    ):
+        totals, names, withdrawals = laske_yksittaisen_kierrokset(subcompetitions)
+        user_ids = sorted(set(names) | set(totals) | set(withdrawals))
+        if not user_ids:
+            raise ValueError("Yksittäisen kilpailun tulosaineisto on puutteellinen")
+        player_statuses = {
+            user_id: _koosta_kierrosten_kilpailutila(
+                user_id,
+                totals,
+                withdrawals,
+            )
+            for user_id in user_ids
+        }
+        completed_user_ids = [
+            user_id
+            for user_id in user_ids
+            if player_statuses[user_id] == "FINISHED" and user_id in totals
+        ]
+        completed_ranks = {}
+        if completed_user_ids:
+            completed_totals = pd.Series(
+                {user_id: totals[user_id] for user_id in completed_user_ids}
+            )
+            completed_ranks = {
+                user_id: int(rank)
+                for user_id, rank in completed_totals.rank(
+                    method="min",
+                    ascending=True,
+                ).items()
+            }
+        dnf_rank = len(completed_user_ids) + 1 if completed_user_ids else None
+        players = []
+        for user_id in user_ids:
+            player_status = player_statuses[user_id]
+            rank = completed_ranks.get(user_id)
+            if player_status == "DNF":
+                rank = dnf_rank
+            if player_status != "FINISHED" or rank is None:
+                details = withdrawals.get(user_id, [])
+                last_detail = details[-1] if details else {}
+                player = {
+                    "user_id": user_id,
+                    "name": names.get(user_id, "Tuntematon"),
+                    "rank": rank,
+                    "status": player_status,
+                    "metrix_status": last_detail.get("dnf"),
+                    "sum": totals.get(user_id),
+                    "place": last_detail.get("place"),
+                }
+                if details:
+                    player["withdrawals"] = details
+                players.append(player)
+            else:
+                players.append(
+                    {
+                        "user_id": user_id,
+                        "name": names.get(user_id, "Tuntematon"),
+                        "rank": rank,
+                    }
+                )
+        players.sort(
+            key=lambda player: (
+                player["rank"] is None,
+                player["rank"] or 0,
+                player["user_id"],
+            )
+        )
+    elif isinstance(tour_results, list) and tour_results:
+        players = _muodosta_suorat_tulossijoitukset(
+            tour_results,
+            allow_missing_user_id=True,
+        )
+    elif isinstance(results, list) and results:
+        players = _muodosta_suorat_tulossijoitukset(
+            results,
+            allow_missing_user_id=False,
+        )
+    else:
+        raise ValueError("Yksittäisen kilpailun tulosaineisto on puutteellinen")
+
+    data = _muodosta_tulosaineisto(
+        event_id,
+        metrix_id,
+        status,
+        players,
+        result_metrix_id=result_metrix_id,
+    )
+    return validoi_tulosaineisto(data)
+
+
+def paivita_pro_tour_tulosaineisto(
+    kilpailu_id,
+    json_data,
+    sarjataulukko,
+    rekisteri,
+    data_dir=None,
+    result_json_data=None,
+):
+    """Päivittää vain valitun kilpailun paikallisen Pro Tour -aineiston."""
+    if data_dir is None:
+        data_dir = DATA_DIR
+    event_id = tunnista_pro_tour_kisa(kilpailu_id, rekisteri)
+    if event_id is None:
+        return None
+    competition_config = rekisteri["competitions"][event_id]
+    metrix_id = competition_config["metrix_id"]
+    status = competition_config["status"]
+    if status == "cancelled":
+        return None
+    if not isinstance(json_data, dict):
+        raise ValueError("Metrix API:n vastaus on puutteellinen")
+    result_metrix_id = competition_config.get("result_metrix_id")
+    result_data = result_json_data if result_json_data is not None else json_data
+    if result_metrix_id is not None and result_json_data is None:
+        raise ValueError("Kilpailun erillinen lopputulosten Metrix-vastaus puuttuu")
+    if not isinstance(result_data, dict):
+        raise ValueError("Metrixin lopputulosten vastaus on puutteellinen")
+    competition = result_data.get("Competition")
+    if not isinstance(competition, dict):
+        raise ValueError("Metrixin lopputulosten vastaus ei sisällä Competition-dataa")
+    if result_metrix_id is not None:
+        try:
+            response_metrix_id = int(competition.get("ID"))
+        except (TypeError, ValueError):
+            raise ValueError("Lopputulosten vastauksen Metrix ID on virheellinen")
+        if response_metrix_id != result_metrix_id:
+            raise ValueError("Lopputulosten vastaus ei vastaa rekisterin Metrix ID:tä")
+
+    if competition_config["type"] == "series":
+        data = muodosta_sarjakilpailun_tulosaineisto(
+            event_id,
+            metrix_id,
+            status,
+            sarjataulukko,
+        )
+    else:
+        data = muodosta_yksittaisen_kilpailun_tulosaineisto(
+            event_id,
+            metrix_id,
+            status,
+            competition,
+            result_metrix_id=result_metrix_id,
+        )
+    tallenna_tulosaineisto(data, data_dir=data_dir)
+    return event_id
+
+
+PRO_TOUR_EVENT_IDS = [
+    "Q1",
+    "Q2",
+    "Q3",
+    "Q4",
+    "VUOSIKOKOUS",
+    "SJOGREN",
+    "MEIKKU",
+]
+PRO_TOUR_EVENT_LABELS = {
+    "Q1": "Q1",
+    "Q2": "Q2",
+    "Q3": "Q3",
+    "Q4": "Q4",
+    "VUOSIKOKOUS": "VUOSIKOKOUS",
+    "SJOGREN": "SJÖGREN",
+    "MEIKKU": "MEIKKU",
+}
+
+
+def laske_pro_tour_sarjataulukko(
+    rekisteri,
+    pistekonfiguraatio,
+    data_dir=DATA_DIR,
+):
+    """Laskee ajantasaisen sarjataulukon paikallisista JSON-tiedostoista."""
+    expected_events = set(PRO_TOUR_EVENT_IDS)
+    if set(rekisteri["competitions"]) != expected_events:
+        raise ValueError("Kilpailurekisterissä ei ole kaikkia seitsemää osakilpailua")
+
+    player_names = {}
+    event_points = {event_id: {} for event_id in PRO_TOUR_EVENT_IDS}
+    event_states = {event_id: {} for event_id in PRO_TOUR_EVENT_IDS}
+    warnings = []
+
+    for event_id in PRO_TOUR_EVENT_IDS:
+        competition = rekisteri["competitions"][event_id]
+        registry_status = competition["status"]
+        event_states[event_id] = {
+            "status": registry_status,
+            "players": {},
+        }
+
+        if registry_status in {"upcoming", "cancelled"}:
+            continue
+
+        file_path = Path(data_dir) / f"{event_id}.json"
+        if not file_path.exists():
+            event_states[event_id]["status"] = "missing"
+            warnings.append(
+                f"{PRO_TOUR_EVENT_LABELS[event_id]}: tulosaineisto puuttuu"
+            )
+            continue
+
+        try:
+            stored = lue_tulosaineisto(file_path)
+        except (ValueError, OSError) as exc:
+            event_states[event_id]["status"] = "invalid"
+            warnings.append(
+                f"{PRO_TOUR_EVENT_LABELS[event_id]}: virheellinen tai puutteellinen "
+                f"tulosaineisto ({exc})"
+            )
+            continue
+
+        if (
+            stored["season"] != 2027
+            or stored["event_id"] != event_id
+            or stored["metrix_id"] != competition["metrix_id"]
+            or stored.get("result_metrix_id")
+            != competition.get("result_metrix_id")
+        ):
+            event_states[event_id]["status"] = "conflict"
+            warnings.append(
+                f"{PRO_TOUR_EVENT_LABELS[event_id]}: tulosaineisto ei vastaa "
+                "kilpailurekisterin kilpailua"
+            )
+            continue
+
+        stored_status = stored["status"]
+        if registry_status != stored_status:
+            event_states[event_id]["status"] = "conflict"
+            warnings.append(
+                f"{PRO_TOUR_EVENT_LABELS[event_id]}: rekisteritila "
+                f"{registry_status}, tallennettu tila {stored_status}"
+            )
+            continue
+
+        event_states[event_id]["status"] = stored_status
+        has_accepted_finish = False
+        players_with_scoring_status = []
+        for player in stored["players"]:
+            user_id = player["user_id"]
+            name = player["name"]
+            if user_id not in player_names:
+                player_names[user_id] = name
+            player_status = player.get("status")
+            if player_status is None:
+                player_status = (
+                    "DNF"
+                    if player["rank"] is None and player.get("withdrawals")
+                    else "FINISHED"
+                )
+            event_states[event_id]["players"][user_id] = player_status
+            if player_status == "UNKNOWN":
+                warnings.append(
+                    f"{PRO_TOUR_EVENT_LABELS[event_id]}: pelaajan {user_id} "
+                    "kilpailutila on tuntematon; pisteitä ei laskettu"
+                )
+            if player_status == "FINISHED" and player["rank"] is not None:
+                has_accepted_finish = True
+            if player_status not in {"FINISHED", "DNF"}:
+                continue
+            players_with_scoring_status.append(player)
+        if not has_accepted_finish:
+            event_states[event_id]["result_note"] = "no-accepted-finish"
+            warnings.append(
+                f"{PRO_TOUR_EVENT_LABELS[event_id]}: ei hyväksyttyjä "
+                "loppusuorituksia; sijoituspisteitä ei vahvistettu"
+            )
+            continue
+        for player in players_with_scoring_status:
+            points = laske_pro_tour_pisteet(
+                player["rank"],
+                pistekonfiguraatio,
+            )
+            if points is not None:
+                event_points[event_id][player["user_id"]] = points
+
+    player_rows = []
+    for user_id, name in player_names.items():
+        row = {
+            "UserID": user_id,
+            "PELAAJA": name,
+        }
+        official_points = 0
+        live_points = 0
+
+        for event_id in PRO_TOUR_EVENT_IDS:
+            state = event_states[event_id]["status"]
+            points = event_points[event_id].get(user_id)
+
+            if state == "completed" and points is not None:
+                row[event_id] = points
+                official_points += points
+                live_points += points
+            elif state == "ongoing" and points is not None:
+                row[event_id] = points
+                live_points += points
+            elif state == "upcoming":
+                row[event_id] = None
+            else:
+                row[event_id] = None
+
+        row["VIR"] = official_points
+        row["YHT"] = live_points
+        player_rows.append(row)
+
+    standings = pd.DataFrame(player_rows)
+    if standings.empty:
+        standings = pd.DataFrame(
+            columns=["UserID", "PELAAJA"] + PRO_TOUR_EVENT_IDS + ["VIR", "YHT"]
+        )
+        standings["Sarjasijoitus"] = pd.Series(dtype=int)
+        return standings, event_states, warnings
+
+    standings["Sarjasijoitus"] = (
+        standings["YHT"].rank(method="min", ascending=False).astype(int)
+    )
+    standings = standings.sort_values(
+        by=["YHT", "PELAAJA"],
+        ascending=[False, True],
+        kind="stable",
+    ).reset_index(drop=True)
+    return standings, event_states, warnings
+
+
+def pro_tour_teoreettinen_maksimi(event_states):
+    """Laskee 1000 pisteen enimmäisosuuden kaikille ei-peruutetuille kilpailuille."""
+    active_events = sum(
+        event_states[event_id]["status"] != "cancelled"
+        for event_id in PRO_TOUR_EVENT_IDS
+    )
+    return active_events * 1000
+
+
+def _pro_tour_event_header(event_id, event_states):
+    label = PRO_TOUR_EVENT_LABELS[event_id]
+    status = event_states[event_id]["status"]
+    if status == "ongoing":
+        return label + "*"
+    if status == "upcoming":
+        return label + " (TULEVA)"
+    if status == "cancelled":
+        return label + " (PERUUTETTU)"
+    if status == "missing":
+        return label + " (PUUTTUU)"
+    if status in {"invalid", "conflict"}:
+        return label + " (RISTIRIITA)"
+    return label
+
+
+def _pro_tour_player_status(event_id, user_id, event_states):
+    return event_states[event_id].get("players", {}).get(user_id)
+
+
+def _pro_tour_terminal_cell(row, event_id, event_states):
+    state = event_states[event_id]["status"]
+    if state == "cancelled":
+        return ""
+    if state == "upcoming":
+        return "TULEVA"
+    if state == "missing":
+        return "PUUTTUU"
+    if state in {"invalid", "conflict"}:
+        return "RISTIRIITA"
+
+    player_status = _pro_tour_player_status(
+        event_id,
+        str(row["UserID"]),
+        event_states,
+    )
+    if player_status == "DNS":
+        return "DNS"
+    if player_status == "DSQ":
+        return "DSQ"
+    if player_status == "UNKNOWN":
+        return "TARKISTA"
+
+    points = row[event_id]
+    if pd.notna(points):
+        text = str(int(points))
+        if player_status == "DNF":
+            text += " DNF"
+        if state == "ongoing":
+            text += "*"
+        return text
+    if player_status == "DNF":
+        return "DNF"
+    return "-"
+
+
+def _pro_tour_excel_cell(row, event_id, event_states):
+    state = event_states[event_id]["status"]
+    if state == "cancelled":
+        return None
+    if state == "upcoming":
+        return "TULEVA"
+    if state == "missing":
+        return "PUUTTUU"
+    if state in {"invalid", "conflict"}:
+        return "RISTIRIITA"
+
+    player_status = _pro_tour_player_status(
+        event_id,
+        str(row["UserID"]),
+        event_states,
+    )
+    if player_status in {"DNS", "DSQ"}:
+        return player_status
+    if player_status == "UNKNOWN":
+        return "TARKISTA"
+
+    points = row[event_id]
+    if pd.notna(points):
+        if player_status == "DNF":
+            return f"{int(points)} DNF" + ("*" if state == "ongoing" else "")
+        return int(points)
+    if player_status == "DNF":
+        return "DNF"
+    return "-"
+
+
+def tulosta_pro_tour_sarjataulukko(standings, event_states, warnings):
+    """Tulostaa Pro Tour -sarjataulukon terminaaliin."""
+    headers = (
+        ["SIJA", "PELAAJA"]
+        + [
+            _pro_tour_event_header(event_id, event_states)
+            for event_id in PRO_TOUR_EVENT_IDS
+        ]
+        + ["VIR.", "YHT."]
+    )
+    widths = [5, 20] + [max(10, len(header)) for header in headers[2:-2]] + [7, 7]
+    table_width = sum(widths) + len(widths) - 1
+    print("\n" + "=" * table_width)
+    print(" PRO TOUR 2027")
+    print("=" * table_width)
+    print(" ".join(f"{header:>{width}}" for header, width in zip(headers, widths)))
+    print("-" * table_width)
+
+    if standings.empty:
+        print("  Ei paikallisia tulosaineistoja.")
+    else:
+        for _, row in standings.iterrows():
+            values = [
+                str(int(row["Sarjasijoitus"])),
+                str(row["PELAAJA"])[:20],
+            ]
+            values.extend(
+                _pro_tour_terminal_cell(row, event_id, event_states)
+                for event_id in PRO_TOUR_EVENT_IDS
+            )
+            values.extend([str(int(row["VIR"])), str(int(row["YHT"]))])
+            print(" ".join(f"{value:>{width}}" for value, width in zip(values, widths)))
+
+    print(f"Teoreettinen enimmäispistemäärä: {pro_tour_teoreettinen_maksimi(event_states)}")
+    print(
+        "* = epävirallinen; DNF = keskeytti; DNS = ei aloittanut; "
+        "DSQ = hylätty; - = ei osallistunut."
+    )
+    for warning in warnings:
+        print(f"VAROITUS: {warning}")
+    print("-" * table_width)
+
+
+def lisaa_pro_tour_excel(writer, standings, event_states, warnings):
+    """Lisää saman Pro Tour -aineiston nykyisen Excel-tiedoston välilehteen."""
+    event_headers = {
+        event_id: _pro_tour_event_header(event_id, event_states)
+        for event_id in PRO_TOUR_EVENT_IDS
+    }
+    excel_columns = (
+        ["SIJA", "PELAAJA"]
+        + [event_headers[event_id] for event_id in PRO_TOUR_EVENT_IDS]
+        + ["VIR.", "YHT."]
+    )
+    excel_rows = []
+    for _, row in standings.iterrows():
+        excel_row = {
+            "SIJA": int(row["Sarjasijoitus"]) if pd.notna(row["Sarjasijoitus"]) else None,
+            "PELAAJA": row["PELAAJA"],
+        }
+        for event_id in PRO_TOUR_EVENT_IDS:
+            excel_row[event_headers[event_id]] = _pro_tour_excel_cell(
+                row,
+                event_id,
+                event_states,
+            )
+        excel_row["VIR."] = int(row["VIR"])
+        excel_row["YHT."] = int(row["YHT"])
+        excel_rows.append(excel_row)
+
+    report = pd.DataFrame(excel_rows)
+    if report.empty:
+        report = pd.DataFrame(columns=excel_columns)
+    else:
+        report = report.reindex(columns=excel_columns)
+    report.to_excel(writer, sheet_name="Pro_Tour", index=False)
+
+    worksheet = writer.book["Pro_Tour"]
+    from openpyxl.styles import PatternFill
+
+    gray_fill = PatternFill(fill_type="solid", fgColor="BFBFBF")
+    for row_index, (_, row) in enumerate(standings.iterrows(), start=2):
+        for event_index, event_id in enumerate(PRO_TOUR_EVENT_IDS, start=3):
+            if (
+                event_states[event_id]["status"] == "ongoing"
+                and pd.notna(row[event_id])
+            ):
+                worksheet.cell(row=row_index, column=event_index).fill = gray_fill
+
+    if warnings:
+        warning_row = worksheet.max_row + 2
+        worksheet.cell(row=warning_row, column=1, value="VAROITUKSET")
+        for warning in warnings:
+            warning_row += 1
+            worksheet.cell(row=warning_row, column=1, value=warning)
+    maximum_row = worksheet.max_row + 2
+    worksheet.cell(row=maximum_row, column=1, value="TEOREETTINEN MAKSIMI")
+    worksheet.cell(
+        row=maximum_row,
+        column=2,
+        value=pro_tour_teoreettinen_maksimi(event_states),
+    )
 
 
 def nayta_logo():
@@ -38,44 +1185,191 @@ def hae_metrix_data(kilpailu_id):
         print(f"❌ Virhe rajapintahassa: {e}")
         return None
 
+def laske_yksittaisen_kierrokset(subcompetitions):
+    """Laskee hyväksytyt kierrokset ja säilyttää kaikki poikkeavat tilat."""
+    if not isinstance(subcompetitions, list):
+        return {}, {}, {}
+
+    totals = {}
+    names = {}
+    withdrawals = {}
+    round_presence = []
+    round_ids = []
+    for subcompetition in subcompetitions:
+        if not isinstance(subcompetition, dict):
+            subcompetition = {}
+        sub_results = subcompetition.get("Results")
+        if not isinstance(sub_results, list):
+            sub_results = []
+        round_id = subcompetition.get("ID")
+        round_ids.append(round_id)
+        present_user_ids = set()
+        for player in sub_results:
+            if not isinstance(player, dict):
+                continue
+            user_id = player.get("UserID")
+            if user_id is None or isinstance(user_id, bool):
+                continue
+            user_id = str(user_id).strip()
+            if not user_id or user_id == "0":
+                continue
+            present_user_ids.add(user_id)
+
+            name = player.get("Name") or player.get("Nimi")
+            if name:
+                names.setdefault(user_id, str(name).strip())
+
+            status, raw_status = _metrix_kilpailutila(player)
+            if status != "FINISHED":
+                withdrawals.setdefault(user_id, []).append(
+                    {
+                        "status": status,
+                        "dnf": None if raw_status is None else str(raw_status),
+                        "sum": player.get("Sum"),
+                        "place": player.get("Place"),
+                        "round_id": round_id,
+                    }
+                )
+                continue
+
+            try:
+                score = float(player["Sum"])
+            except (TypeError, ValueError):
+                withdrawals.setdefault(user_id, []).append(
+                    {
+                        "status": "UNKNOWN",
+                        "dnf": raw_status,
+                        "sum": player.get("Sum"),
+                        "place": player.get("Place"),
+                        "round_id": round_id,
+                    }
+                )
+                continue
+            totals[user_id] = totals.get(user_id, 0.0) + score
+
+        round_presence.append(present_user_ids)
+
+    all_user_ids = set(names) | set(totals) | set(withdrawals)
+    for user_id in all_user_ids:
+        for index, present_user_ids in enumerate(round_presence):
+            if user_id not in present_user_ids:
+                withdrawals.setdefault(user_id, []).append(
+                    {
+                        "status": "UNKNOWN",
+                        "dnf": None,
+                        "sum": None,
+                        "place": None,
+                        "round_id": round_ids[index],
+                        "missing_result": True,
+                    }
+                )
+    return totals, names, withdrawals
+
+
 def parsi_yksittainen_kisa(comp):
     """Parsii yksittäisen kisan datan sarjamuotoon sopivaksi."""
     kisan_nimi = html.unescape(comp.get("Name", "Yksittäinen kisa"))
     results = comp.get("Results", [])
+    subcompetitions = comp.get("SubCompetitions", [])
+    if isinstance(subcompetitions, list) and subcompetitions:
+        aggregate, names, withdrawals = laske_yksittaisen_kierrokset(subcompetitions)
+        rows = []
+        for user_id in sorted(set(names) | set(aggregate) | set(withdrawals)):
+            status = _koosta_kierrosten_kilpailutila(
+                user_id,
+                aggregate,
+                withdrawals,
+            )
+            rows.append(
+                {
+                    "UserID": user_id,
+                    "Nimi": names.get(user_id, "Tuntematon"),
+                    "Maa": "FI",
+                    kisan_nimi: aggregate.get(user_id, pd.NA),
+                    f"Tila: {kisan_nimi}": status,
+                }
+            )
+        print("🎯 Tunnistettu: Yksittäinen kilpailu useista alikisoista")
+        return pd.DataFrame(rows), [kisan_nimi], kisan_nimi
+
     event_names = [kisan_nimi]
     rows = []
     for player in results:
-        # Varmistetaan ID, vaikka UserID puuttuisi
-        u_id = str(player.get("UserID") or player.get("RegistrationID") or "0")
+        if not isinstance(player, dict):
+            continue
+        raw_user_id = player.get("UserID")
+        if raw_user_id is None or isinstance(raw_user_id, bool):
+            continue
+        u_id = str(raw_user_id).strip()
+        if not u_id or u_id == "0":
+            continue
+        status, _ = _metrix_kilpailutila(player)
+        score = player.get("Sum")
+        if status == "FINISHED":
+            try:
+                float(score)
+            except (TypeError, ValueError):
+                status = "UNKNOWN"
         row = {
             "UserID": u_id,
             "Nimi": player.get("Name") or player.get("Nimi") or "Tuntematon",
             "Maa": player.get("CountryCode", "FI"),
-            kisan_nimi: player.get("Sum"),
+            kisan_nimi: score,
+            f"Tila: {kisan_nimi}": status,
         }
         rows.append(row)
     return pd.DataFrame(rows), event_names, kisan_nimi
 
-def parsi_perustulokset(json_data):
+
+def parsi_perustulokset(json_data, excluded_event_ids=()):
     """Tunnistaa kisan tyypin ja parsii datan."""
-    comp = json_data.get('Competition', {})
+    if not isinstance(json_data, dict):
+        raise ValueError("Metrix API:n vastaus on virheellinen")
+    comp = json_data.get('Competition')
+    if not isinstance(comp, dict):
+        raise ValueError("Metrix API:n vastaus ei sisällä kelvollista Competition-objektia")
     
     # Jos löytyy TourResults, kyseessä on sarja
     if 'TourResults' in comp:
         print("📊 Tunnistettu: Sarjakilpailu / Liiga")
         events = comp.get('Events', [])
-        event_names = [html.unescape(e['Name']) for e in events]
+        if not isinstance(events, list):
+            raise ValueError("Metrixin Events-kenttä on virheellinen")
+        excluded_event_ids = {str(event_id) for event_id in excluded_event_ids}
+        included_events = []
+        for index, event in enumerate(events):
+            if not isinstance(event, dict) or not isinstance(event.get("Name"), str):
+                raise ValueError("Metrixin sarjatapahtuman tiedot ovat virheelliset")
+            event_metrix_id = event.get("ID")
+            if event_metrix_id is not None and str(event_metrix_id) in excluded_event_ids:
+                continue
+            included_events.append((index, html.unescape(event["Name"])))
+        event_names = [name for _, name in included_events]
         tour_results = comp.get('TourResults', [])
+        if not isinstance(tour_results, list):
+            raise ValueError("Metrixin TourResults-kenttä on virheellinen")
         rows = []
         for player in tour_results:
+            if not isinstance(player, dict):
+                raise ValueError("Metrixin sarjatuloksen pelaajarivi on virheellinen")
+            raw_user_id = player.get('UserID')
+            if raw_user_id is None or isinstance(raw_user_id, bool):
+                continue
+            user_id = str(raw_user_id).strip()
+            if not user_id or user_id == "0":
+                continue
             row = {
-                'UserID': str(player['UserID']),
-                'Nimi': player['Name'],
-                'Maa': player['CountryCode']
+                'UserID': user_id,
+                'Nimi': player.get('Name') or player.get('Nimi') or 'Tuntematon',
+                'Maa': player.get('CountryCode') or 'FI'
             }
-            results = player['EventResults']
-            for i, name in enumerate(event_names):
-                row[name] = results[i] if i < len(results) else None
+            results = player.get('EventResults')
+            if not isinstance(results, list):
+                raise ValueError(
+                    f"Metrixin EventResults puuttuu pelaajalta {user_id}"
+                )
+            for index, name in included_events:
+                row[name] = results[index] if index < len(results) else None
             rows.append(row)
         return pd.DataFrame(rows), event_names, html.unescape(comp.get('Name', 'Kisa'))
     
@@ -85,6 +1379,54 @@ def parsi_perustulokset(json_data):
         return parsi_yksittainen_kisa(comp)
 
 # ...existing code...
+def _laske_tapahtuman_pisteet(df, event, formula):
+    scores = pd.to_numeric(df[event], errors="coerce")
+    status_column = f"Tila: {event}"
+    if status_column in df.columns:
+        statuses = df[status_column].fillna("UNKNOWN").astype(str).str.upper()
+        unknown = ~statuses.isin({"FINISHED", "DNF", "DNS", "DSQ"})
+        if unknown.any():
+            raise ValueError(
+                f"{event}: tuntematon pelaajatila "
+                f"{statuses[unknown].iloc[0]}"
+            )
+        if ((statuses == "FINISHED") & scores.isna()).any():
+            raise ValueError(
+                f"{event}: hyväksytyltä suoritukselta puuttuu tulos"
+            )
+        accepted = (statuses == "FINISHED") & scores.notna()
+        dnf = statuses == "DNF"
+    else:
+        accepted = scores.notna()
+        dnf = pd.Series(False, index=df.index)
+
+    participant_count = int((accepted | dnf).sum())
+    rank_points = pd.Series(0.0, index=df.index)
+    if participant_count == 0 or not accepted.any():
+        return rank_points, (accepted | dnf).astype(int)
+
+    ranks = scores[accepted].rank(method="min", ascending=True)
+    rank_points.loc[accepted] = ranks.map(
+        lambda rank: (
+            participant_count - rank
+            if formula == "legacy"
+            else round(
+                (100 * (participant_count - rank + 1) / participant_count) + 1
+            )
+        )
+    )
+    if dnf.any():
+        dnf_rank = int(accepted.sum()) + 1
+        if formula == "legacy":
+            dnf_points = participant_count - dnf_rank
+        else:
+            dnf_points = round(
+                (100 * (participant_count - dnf_rank + 1) / participant_count) + 1
+            )
+        rank_points.loc[dnf] = dnf_points
+    return rank_points, (accepted | dnf).astype(int)
+
+
 def laske_sarjapisteet(df, event_columns, max_events=8):
     """Laskee sijoituspisteet ja osallistumisbonukset."""
     rank_points_df = pd.DataFrame(index=df.index)
@@ -92,21 +1434,13 @@ def laske_sarjapisteet(df, event_columns, max_events=8):
     
     print("🧮 Lasketaan kierroskohtaisia sijoituspisteitä...")
     for event in event_columns:
-        scores = pd.to_numeric(df[event], errors='coerce')
-        valid_mask = scores.notna()
-        participated_scores = scores[valid_mask]
-        
-        if participated_scores.empty:
-            rank_points_df[event] = 0.0
-            continue
-            
-        N = len(participated_scores)
-        ranks = participated_scores.rank(method='min', ascending=True)
-        event_rank_points = (N - ranks)
-        
-        rank_points_df.loc[valid_mask, event] = event_rank_points
-        rank_points_df.loc[~valid_mask, event] = 0.0
-        participation_count[valid_mask] += 1
+        event_points, event_participation = _laske_tapahtuman_pisteet(
+            df,
+            event,
+            formula="legacy",
+        )
+        rank_points_df[event] = event_points
+        participation_count += event_participation
 
     top_8_rank_sum = rank_points_df[event_columns].apply(
         lambda row: row.nlargest(max_events).sum(), axis=1
@@ -114,6 +1448,10 @@ def laske_sarjapisteet(df, event_columns, max_events=8):
     
     # Koostetaan tulokset
     results = df[['UserID', 'Nimi']].copy()
+    for event in event_columns:
+        status_column = f"Tila: {event}"
+        if status_column in df.columns:
+            results[status_column] = df[status_column]
     
     # Lisätään jokaisen kisan sijoituspisteet omaksi sarakkeekseen
     for event in event_columns:
@@ -135,25 +1473,21 @@ def laske_uudet_pisteet(df, event_columns, max_events=8):
 
     print("🔢 Lasketaan uuden pistelaskun mukaisia pisteitä...")
     for event in event_columns:
-        scores = pd.to_numeric(df[event], errors='coerce')
-        valid_mask = scores.notna()
-        participated_scores = scores[valid_mask]
-
-        if participated_scores.empty:
-            rank_points_df[event] = 0.0
-            continue
-
-        N = len(participated_scores)
-        ranks = participated_scores.rank(method='min', ascending=True)  # 1 = paras
-        points = ((100 * (N - ranks + 1) / N) + 1).round()  # vastaava kaava
-        # Täytetään tulosframe
-        rank_points_df.loc[valid_mask, event] = points
-        rank_points_df.loc[~valid_mask, event] = 0.0
-        participation_count[valid_mask] += 1
+        event_points, event_participation = _laske_tapahtuman_pisteet(
+            df,
+            event,
+            formula="101-1",
+        )
+        rank_points_df[event] = event_points
+        participation_count += event_participation
 
     top_8_sum = rank_points_df[event_columns].apply(lambda row: row.nlargest(max_events).sum(), axis=1)
 
     results = df[['UserID', 'Nimi']].copy()
+    for event in event_columns:
+        status_column = f"Tila: {event}"
+        if status_column in df.columns:
+            results[status_column] = df[status_column]
     for event in event_columns:
         results[f"UudetPisteet: {event}"] = rank_points_df[event]
     results['Sijoituspisteet_8_parasta'] = top_8_sum
@@ -163,27 +1497,208 @@ def laske_uudet_pisteet(df, event_columns, max_events=8):
 
     return results.sort_values(by='Kokonaispisteet', ascending=False)
 
-def main():
-    nayta_logo()
-    # tässä annetaan käyttäjältä Metrix Competition ID, oletuksena 3683971 eli Q4/2026
-    kisa_id = input("Syötä Metrix Competition ID: ").strip() or "3788591"
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="FGSMH Metrix-laskuri")
+    parser.add_argument(
+        "--protour-only",
+        action="store_true",
+        help="Laskee ja tulostaa Pro Tourin vain paikallisista JSON-tiedostoista",
+    )
+    args = parser.parse_args(argv)
 
-    json_data = hae_metrix_data(kisa_id)
-    if not json_data or 'Competition' not in json_data:
-        print("❌ Dataa ei saatu.")
+    nayta_logo()
+    if args.protour_only:
+        try:
+            pro_tour_rekisteri = lue_kilpailurekisteri()
+            pro_tour_pisteet = lue_pistekonfiguraatio()
+            standings, event_states, warnings = laske_pro_tour_sarjataulukko(
+                pro_tour_rekisteri,
+                pro_tour_pisteet,
+                data_dir=DATA_DIR,
+            )
+            tulosta_pro_tour_sarjataulukko(
+                standings,
+                event_states,
+                warnings,
+            )
+        except ValueError as exc:
+            print(f"❌ Pro Tour -taulukkoa ei voitu muodostaa: {exc}")
         return
 
-    df_tulokset, event_names, kisan_nimi = parsi_perustulokset(json_data)
-    df_sarjataulukko = laske_sarjapisteet(df_tulokset, event_names)
-    df_uusi = laske_uudet_pisteet(df_tulokset, event_names)
-
-    tiedostonimi = f"FGSMH_Sarjataulukko_{kisa_id}.xlsx"
+    pro_tour_rekisteri = None
+    pro_tour_event_id = None
+    pro_tour_single = False
+    result_json_data = None
     try:
-        # KORJATTU RIVI TÄSSÄ:
+        pro_tour_rekisteri = lue_kilpailurekisteri()
+        default_event_id = pro_tour_rekisteri["default_competition"]
+        default_config = pro_tour_rekisteri["competitions"][default_event_id]
+        default_metrix_id = (
+            default_config["metrix_id"]
+            if default_config["status"] != "cancelled"
+            else None
+        )
+    except ValueError as exc:
+        print(f"⚠️ Pro Tour -rekisteriä ei voitu lukea: {exc}")
+        default_metrix_id = None
+
+    prompt = "Syötä Metrix Competition ID"
+    if default_metrix_id is not None:
+        prompt += f" [{default_metrix_id}]"
+    kisa_id = input(f"{prompt}: ").strip()
+    if not kisa_id:
+        if default_metrix_id is None:
+            print("❌ Metrix ID:tä ei ole asetettu kilpailurekisterin oletuskilpailulle.")
+            return
+        kisa_id = str(default_metrix_id)
+
+    if pro_tour_rekisteri is not None:
+        pro_tour_event_id = tunnista_pro_tour_kisa(kisa_id, pro_tour_rekisteri)
+        if pro_tour_event_id is not None:
+            competition_config = pro_tour_rekisteri["competitions"][pro_tour_event_id]
+            if competition_config["status"] == "cancelled":
+                print(
+                    f"⛔ {pro_tour_event_id} on peruutettu; "
+                    "tuloksia ei haeta eikä tallenneta."
+                )
+                return
+            pro_tour_single = competition_config["type"] == "single"
+
+    json_data = hae_metrix_data(kisa_id)
+    if not json_data:
+        print("❌ Dataa ei saatu.")
+        return
+    if not isinstance(json_data, dict) or not isinstance(json_data.get("Competition"), dict):
+        print("❌ Metrix palautti virheellisen kilpailuvastauksen.")
+        return
+
+    try:
+        if pro_tour_event_id is not None:
+            competition_config = pro_tour_rekisteri["competitions"][pro_tour_event_id]
+            result_metrix_id = competition_config.get("result_metrix_id")
+            if pro_tour_single and result_metrix_id is not None:
+                result_json_data = hae_metrix_data(result_metrix_id)
+                if (
+                    not isinstance(result_json_data, dict)
+                    or not isinstance(result_json_data.get("Competition"), dict)
+                ):
+                    print("❌ Kilpailun lopullisia tuloksia ei saatu Metrixistä.")
+                    return
+        if pro_tour_single and result_json_data is not None:
+            tulosraportin_json = result_json_data
+        else:
+            tulosraportin_json = json_data
+    except ValueError as exc:
+        print(f"⚠️ Pro Tour -rekisteriä ei voitu lukea: {exc}")
+        tulosraportin_json = json_data
+
+    if pro_tour_single:
+        competition_config = pro_tour_rekisteri["competitions"][pro_tour_event_id]
+        result_competition = tulosraportin_json["Competition"]
+        try:
+            single_data = muodosta_yksittaisen_kilpailun_tulosaineisto(
+                pro_tour_event_id,
+                competition_config["metrix_id"],
+                competition_config["status"],
+                result_competition,
+                result_metrix_id=competition_config.get("result_metrix_id"),
+            )
+        except ValueError as exc:
+            print(f"❌ {exc}")
+            return
+        df_tulokset = pd.DataFrame(
+            [
+                {
+                    "UserID": player["user_id"],
+                    "Nimi": player["name"],
+                    "Lopullinen sijoitus": player["rank"],
+                    "Tila": player.get("status", "FINISHED"),
+                    "Metrix DNF": player.get("metrix_status"),
+                    "Keskeytystiedot": player.get("withdrawals"),
+                }
+                for player in single_data["players"]
+            ]
+        )
+        event_names = []
+        kisan_nimi = html.unescape(
+            result_competition.get(
+                "Name",
+                json_data["Competition"].get("Name", "Yksittäinen kilpailu"),
+            )
+        )
+        note = "Ei viikkokisalaskentaa: käytetään kilpailun lopullista sijoitusta."
+        df_sarjataulukko = pd.DataFrame({"Huomautus": [note]})
+        df_uusi = pd.DataFrame({"Huomautus": [note]})
+    else:
+        try:
+            excluded_event_ids = (
+                sarjan_poissuljettavat_tapahtumat(
+                    pro_tour_rekisteri,
+                    pro_tour_event_id,
+                )
+                if pro_tour_rekisteri is not None and pro_tour_event_id is not None
+                else set()
+            )
+            df_tulokset, event_names, kisan_nimi = parsi_perustulokset(
+                json_data,
+                excluded_event_ids=excluded_event_ids,
+            )
+        except ValueError as exc:
+            print(f"❌ {exc}")
+            return
+        if df_tulokset.empty:
+            print("❌ Kilpailun tulosaineisto on puutteellinen.")
+            return
+        try:
+            df_sarjataulukko = laske_sarjapisteet(df_tulokset, event_names)
+            df_uusi = laske_uudet_pisteet(df_tulokset, event_names)
+        except ValueError as exc:
+            print(f"❌ Tuloksia ei pisteytetty: {exc}")
+            return
+
+    try:
+        if pro_tour_rekisteri is None:
+            raise ValueError("Pro Tour -rekisteri ei ole käytettävissä")
+        event_id = paivita_pro_tour_tulosaineisto(
+            kisa_id,
+            json_data,
+            df_uusi,
+            pro_tour_rekisteri,
+            data_dir=DATA_DIR,
+            result_json_data=result_json_data,
+        )
+        if event_id:
+            print(f"💾 Pro Tour -aineisto päivitetty: {event_id}")
+    except ValueError as exc:
+        print(f"⚠️ Pro Tour -aineistoa ei päivitetty: {exc}")
+
+    tiedostonimi = EXCEL_EXPORT_DIR / f"FGSMH_Sarjataulukko_{kisa_id}.xlsx"
+    try:
+        EXCEL_EXPORT_DIR.mkdir(parents=True, exist_ok=True)
         with pd.ExcelWriter(tiedostonimi, engine='openpyxl') as writer:
             df_sarjataulukko.to_excel(writer, sheet_name='Sarjapisteet', index=False)
             df_tulokset.to_excel(writer, sheet_name='Heitetyt_Tulokset', index=False)
             df_uusi.to_excel(writer, sheet_name='uusi_Pisteet', index=False)
+            try:
+                pro_tour_rekisteri = lue_kilpailurekisteri()
+                pro_tour_pisteet = lue_pistekonfiguraatio()
+                pro_tour_standings, pro_tour_states, pro_tour_warnings = (
+                    laske_pro_tour_sarjataulukko(
+                        pro_tour_rekisteri,
+                        pro_tour_pisteet,
+                        data_dir=DATA_DIR,
+                    )
+                )
+                lisaa_pro_tour_excel(
+                    writer,
+                    pro_tour_standings,
+                    pro_tour_states,
+                    pro_tour_warnings,
+                )
+            except ValueError as exc:
+                pro_tour_warnings = [str(exc)]
+                pro_tour_standings = None
+                pro_tour_states = None
         
         print(f"\n✅ Tallennettu: {tiedostonimi}")
         
@@ -194,8 +1709,25 @@ def main():
         
         # --- TERMINAALITULOSTUS (PERÄKKÄIN VÄREILLÄ) ---
         print(f"\nKilpailu: {kisan_nimi}")
+
+        if pro_tour_single:
+            print(
+                "Pro Tour -yksittäiskilpailu: 101–1-viikkopisteitä ei lasketa; "
+                "pisteet perustuvat kilpailun lopulliseen sijoitukseen."
+            )
+            if pro_tour_standings is not None:
+                tulosta_pro_tour_sarjataulukko(
+                    pro_tour_standings,
+                    pro_tour_states,
+                    pro_tour_warnings,
+                )
+            return
         
-        event_headers = "".join([f"{'K'+str(i+1):>5}" for i in range(len(event_names))])
+        event_width = 9
+        event_headers = "".join(
+            f"{'K' + str(index + 1):>{event_width}}"
+            for index in range(len(event_names))
+        )
         
         # 1. TAULUKKO: VANHA PISTELASKU
         # v_header = f"{'SIJA':<5} {'PELAAJA':<20} | {event_headers} {'LKM':>4} {'YHT':>5}"
@@ -264,9 +1796,15 @@ def main():
             lowest_top_8_score = min([e[1] for e in top_8_events]) if top_8_events else None
             
             for event in event_names:
-                if event in event_points:
+                status = row.get(f"Tila: {event}")
+                if status in {"DNS", "DSQ", "UNKNOWN"}:
+                    marker = "TARKISTA" if status == "UNKNOWN" else status
+                    line += f"{marker:>{event_width}}"
+                elif event in event_points:
                     p_val = event_points[event]
-                    p_str = f"{int(p_val):>5}"
+                    marker = " DNF" if status == "DNF" else ""
+                    p_str = f"{int(p_val)}{marker:>{len(marker)}}"
+                    p_str = f"{p_str:>{event_width}}"
                     
                     if event in top_8_names and p_val == lowest_top_8_score:
                         line += f"{RED}{p_str}{RESET}"
@@ -274,12 +1812,21 @@ def main():
                         line += f"{GREEN}{p_str}{RESET}"
                     else:
                         line += p_str
+                elif status == "DNF":
+                    line += f"{'DNF':>{event_width}}"
                 else:
-                    line += f"{'-':>5}"
+                    line += f"{'-':>{event_width}}"
                     
             line += f" {int(row['Osallistumiset_yht']):>4} {int(row['Kokonaispisteet']):>5}"
             print(line)
         print("-" * len(u_header))
+
+        if pro_tour_standings is not None:
+            tulosta_pro_tour_sarjataulukko(
+                pro_tour_standings,
+                pro_tour_states,
+                pro_tour_warnings,
+            )
         
     except Exception as e:
         print(f"❌ Virhe: {e}")
