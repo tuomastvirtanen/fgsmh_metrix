@@ -1,5 +1,7 @@
 import copy
 import json
+import io
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -526,3 +528,117 @@ def test_all_dnf_pro_tour_result_is_retained_without_finish_points(tmp_path):
     assert standings["MEIKKU"].isna().all()
     assert standings["YHT"].eq(0).all()
     assert any("ei hyväksyttyjä loppusuorituksia" in warning for warning in warnings)
+
+
+@pytest.mark.parametrize(
+    ("status", "rgb"),
+    [
+        ("completed", (100, 150, 216)),
+        ("ongoing", (177, 215, 255)),
+        ("upcoming", (133, 139, 148)),
+        ("cancelled", (214, 162, 91)),
+    ],
+)
+def test_terminal_status_colors(monkeypatch, status, rgb):
+    stream = io.StringIO()
+    stream.isatty = lambda: True
+    monkeypatch.setattr(sys, "stdout", stream)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+
+    rendered = metrix_fgsmh._ansi_color("Q1", status)
+
+    assert f"\033[38;2;{rgb[0]};{rgb[1]};{rgb[2]}m" in rendered
+    assert rendered.endswith("\033[0m")
+
+
+def test_terminal_no_color_and_piped_output(monkeypatch, capsys):
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert metrix_fgsmh._ansi_color("Q1", "completed") == "Q1"
+
+    monkeypatch.delenv("NO_COLOR")
+    rendered = metrix_fgsmh._ansi_color("Q1", "completed")
+    assert "\033[" not in rendered
+
+
+def test_terminal_status_labels_remain_visible_without_color(capsys):
+    standings = pd.DataFrame(
+        {
+            "UserID": ["101"],
+            "Sarjasijoitus": [1],
+            "PELAAJA": ["A"],
+            "Q1": [1000],
+            "Q2": [None],
+            "Q3": [None],
+            "Q4": [None],
+            "VUOSIKOKOUS": [None],
+            "SJÖGREN": [None],
+            "MEIKKU": [None],
+            "VIR": [1000],
+            "YHT": [1000],
+        }
+    )
+    event_states = {
+        event_id: {"status": "upcoming", "players": {}}
+        for event_id in EVENT_IDS
+    }
+    event_states["Q1"] = {"status": "ongoing", "players": {"101": "FINISHED"}}
+    event_states["Q1"]["status"] = "ongoing"
+
+    metrix_fgsmh.tulosta_pro_tour_sarjataulukko(
+        standings,
+        event_states,
+        [],
+    )
+    output = capsys.readouterr().out
+
+    assert "Q1*" in output
+    assert "(TULEVA)" in output
+    assert "(PERUUTETTU)" not in output
+    assert "\033[" not in output
+
+
+@pytest.mark.parametrize(
+    ("status", "fill", "font"),
+    [
+        ("completed", "244A83", "FFFFFF"),
+        ("ongoing", "BDDDFB", "17365D"),
+        ("upcoming", "545B66", "FFFFFF"),
+        ("cancelled", "F2D5A0", "5D3B0A"),
+    ],
+)
+def test_excel_status_header_colors(tmp_path, status, fill, font):
+    registry = full_registry({ "Q1": status })
+    if status == "cancelled":
+        standings = pd.DataFrame(
+            columns=["UserID", "PELAAJA", "Q1", "VIR", "YHT", "Sarjasijoitus"]
+        )
+    else:
+        write_result(
+            tmp_path,
+            "Q1",
+            1000,
+            status,
+            [{"user_id": "101", "name": "A", "rank": 1}],
+        )
+    scoring = metrix_fgsmh.lue_pistekonfiguraatio(SCORING_PATH)
+    standings, event_states, warnings = metrix_fgsmh.laske_pro_tour_sarjataulukko(
+        registry,
+        scoring,
+        data_dir=tmp_path,
+    )
+    output = tmp_path / f"{status}.xlsx"
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        metrix_fgsmh.lisaa_pro_tour_excel(
+            writer,
+            standings,
+            event_states,
+            warnings,
+        )
+
+    from openpyxl import load_workbook
+
+    workbook = load_workbook(output)
+    worksheet = workbook["Pro_Tour"]
+    header = worksheet["C1"]
+    assert header.fill.fgColor.rgb[-6:] == fill
+    assert header.font.color.rgb[-6:] == font

@@ -1,3 +1,4 @@
+import copy
 import json
 from pathlib import Path
 
@@ -59,6 +60,360 @@ def mock_main_dependencies(
         lambda _competition_id: api_data,
     )
     monkeypatch.setattr("builtins.input", lambda _prompt: str(api_data["Competition"]["ID"]))
+
+
+def test_kysy_kilpailutunnus_enter_uses_default():
+    assert metrix_fgsmh.kysy_kilpailutunnus(
+        123456,
+        lambda _prompt: "",
+    ) == "123456"
+
+
+def test_kysy_kilpailutunnus_rejects_invalid_value():
+    with pytest.raises(ValueError, match="positiivinen"):
+        metrix_fgsmh.kysy_kilpailutunnus(
+            123456,
+            lambda _prompt: "abc",
+        )
+
+
+def test_aseta_oletuskilpailu_persists_registered_default(tmp_path):
+    config_path = tmp_path / "competitions.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "season": 2027,
+                "default_competition": "Q1",
+                "competitions": {
+                    event_id: {
+                        "metrix_id": metrix_id,
+                        "type": "series" if index < 4 else "single",
+                        "status": "upcoming",
+                    }
+                    for index, (event_id, metrix_id) in enumerate(
+                        {
+                            "Q1": 111,
+                            "Q2": 222,
+                            "Q3": 333,
+                            "Q4": 444,
+                            "VUOSIKOKOUS": 555,
+                            "SJOGREN": 666,
+                            "MEIKKU": 777,
+                        }.items()
+                    )
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    metrix_fgsmh.aseta_oletuskilpailu("222", config_path=config_path)
+    config = metrix_fgsmh.lue_kilpailurekisteri(config_path)
+
+    assert config["default_competition"] == "Q2"
+    assert "default_metrix_id" not in config
+
+
+def test_menu_choice_2_calls_competition_without_pro_tour_update(monkeypatch):
+    registry = full_registry(
+        statuses={"Q1": "ongoing"},
+        metrix_ids={"Q1": 123456},
+    )
+    answers = iter(["2", "", "0"])
+    calls = []
+    monkeypatch.setattr(
+        metrix_fgsmh,
+        "lue_kilpailurekisteri",
+        lambda: registry,
+    )
+    monkeypatch.setattr(
+        metrix_fgsmh,
+        "nayta_logo",
+        lambda: None,
+    )
+    monkeypatch.setattr(
+        metrix_fgsmh,
+        "main",
+        lambda argv: calls.append(argv),
+    )
+
+    metrix_fgsmh.kaynnista_cli(
+        input_func=lambda _prompt: next(answers),
+        output_func=lambda _text: None,
+    )
+
+    assert calls == [["--competition-id", "123456", "--no-protour-update"]]
+
+
+def test_menu_choice_3_updates_only_selected_registered_competition(monkeypatch):
+    registry = full_registry(
+        statuses={"Q1": "ongoing"},
+        metrix_ids={"Q1": 123456},
+    )
+    answers = iter(["3", "123456", "0"])
+    calls = []
+    monkeypatch.setattr(
+        metrix_fgsmh,
+        "lue_kilpailurekisteri",
+        lambda: registry,
+    )
+    monkeypatch.setattr(
+        metrix_fgsmh,
+        "main",
+        lambda argv: calls.append(argv),
+    )
+
+    metrix_fgsmh.kaynnista_cli(
+        input_func=lambda _prompt: next(answers),
+        output_func=lambda _text: None,
+    )
+
+    assert calls == [["--competition-id", "123456", "--protour-update"]]
+
+
+def test_menu_choice_1_persists_default(monkeypatch):
+    registry = full_registry(
+        statuses={"Q1": "ongoing"},
+        metrix_ids={"Q1": 123456},
+    )
+    answers = iter(["1", "123456", "0"])
+    saved = []
+    monkeypatch.setattr(
+        metrix_fgsmh,
+        "lue_kilpailurekisteri",
+        lambda: registry,
+    )
+    monkeypatch.setattr(
+        metrix_fgsmh,
+        "aseta_oletuskilpailu",
+        lambda metrix_id: saved.append(metrix_id),
+    )
+
+    metrix_fgsmh.kaynnista_cli(
+        input_func=lambda _prompt: next(answers),
+        output_func=lambda _text: None,
+    )
+
+    assert saved == ["123456"]
+
+
+def test_menu_choice_4_uses_local_pro_tour_only(monkeypatch):
+    registry = full_registry(statuses={"Q1": "ongoing"})
+    answers = iter(["4", "0"])
+    calls = []
+    monkeypatch.setattr(
+        metrix_fgsmh,
+        "lue_kilpailurekisteri",
+        lambda: registry,
+    )
+    monkeypatch.setattr(
+        metrix_fgsmh,
+        "main",
+        lambda argv: calls.append(argv),
+    )
+
+    metrix_fgsmh.kaynnista_cli(
+        input_func=lambda _prompt: next(answers),
+        output_func=lambda _text: None,
+    )
+
+    assert calls == [["--protour-only"]]
+
+
+def test_active_year_reset_archives_and_empties_active_data(tmp_path):
+    registry = full_registry(
+        statuses={"Q1": "completed"},
+        metrix_ids={"Q1": 123456},
+    )
+    active_dir = tmp_path / "data" / "2027"
+    active_dir.mkdir(parents=True)
+    (active_dir / "Q1.json").write_text(
+        json.dumps({"season": 2027, "event_id": "Q1"}),
+        encoding="utf-8",
+    )
+    other_dir = tmp_path / "data" / "2026"
+    other_dir.mkdir(parents=True)
+    (other_dir / "Q1.json").write_text("other", encoding="utf-8")
+
+    result = metrix_fgsmh.nollaa_aktiivinen_kilpailuvuosi(
+        registry,
+        "NOLLAA 2027",
+        data_dir=active_dir,
+        archive_root=tmp_path / "data" / "archives",
+    )
+
+    assert list(active_dir.glob("*.json")) == []
+    assert (tmp_path / "data" / "archives" / "2027" / "Q1.json").exists()
+    assert (other_dir / "Q1.json").read_text(encoding="utf-8") == "other"
+    assert result["archive_dir"].name == "2027"
+
+
+def test_active_year_reset_requires_exact_confirmation(tmp_path):
+    registry = full_registry(statuses={"Q1": "ongoing"}, metrix_ids={"Q1": 123456})
+    active_dir = tmp_path / "data" / "2027"
+    active_dir.mkdir(parents=True)
+    source = active_dir / "Q1.json"
+    source.write_text("keep", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="peruutettiin"):
+        metrix_fgsmh.nollaa_aktiivinen_kilpailuvuosi(
+            registry,
+            "NOLLAA",
+            data_dir=active_dir,
+            archive_root=tmp_path / "archives",
+        )
+
+    assert source.read_text(encoding="utf-8") == "keep"
+    assert not (tmp_path / "archives" / "2027").exists()
+
+
+def test_active_year_reset_copy_failure_keeps_active_data(tmp_path, monkeypatch):
+    registry = full_registry(statuses={"Q1": "ongoing"}, metrix_ids={"Q1": 123456})
+    active_dir = tmp_path / "data" / "2027"
+    active_dir.mkdir(parents=True)
+    source = active_dir / "Q1.json"
+    source.write_text("keep", encoding="utf-8")
+    monkeypatch.setattr(
+        metrix_fgsmh.shutil,
+        "copy2",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("copy failed")),
+    )
+
+    with pytest.raises(OSError, match="copy failed"):
+        metrix_fgsmh.nollaa_aktiivinen_kilpailuvuosi(
+            registry,
+            "NOLLAA 2027",
+            data_dir=active_dir,
+            archive_root=tmp_path / "archives",
+        )
+
+    assert source.read_text(encoding="utf-8") == "keep"
+    assert not (tmp_path / "archives" / "2027").exists()
+
+
+def test_active_year_reset_does_not_replace_existing_archive(tmp_path):
+    registry = full_registry(statuses={"Q1": "ongoing"}, metrix_ids={"Q1": 123456})
+    active_dir = tmp_path / "data" / "2027"
+    active_dir.mkdir(parents=True)
+    source = active_dir / "Q1.json"
+    source.write_text("keep", encoding="utf-8")
+    archive_dir = tmp_path / "archives" / "2027"
+    archive_dir.mkdir(parents=True)
+    (archive_dir / "old.json").write_text("old", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="ei korvata"):
+        metrix_fgsmh.nollaa_aktiivinen_kilpailuvuosi(
+            registry,
+            "NOLLAA 2027",
+            data_dir=active_dir,
+            archive_root=tmp_path / "archives",
+        )
+
+    assert source.read_text(encoding="utf-8") == "keep"
+    assert (archive_dir / "old.json").read_text(encoding="utf-8") == "old"
+
+
+def test_active_year_reset_empty_data_and_preserved_registry(tmp_path):
+    registry = full_registry(statuses={"Q1": "ongoing"}, metrix_ids={"Q1": 123456})
+    active_dir = tmp_path / "data" / "2027"
+    active_dir.mkdir(parents=True)
+    registry_copy = copy.deepcopy(registry)
+    scoring_copy = {
+        "season": 2027,
+        "scoring_system": "unified",
+    }
+
+    result = metrix_fgsmh.nollaa_aktiivinen_kilpailuvuosi(
+        registry,
+        "NOLLAA 2027",
+        data_dir=active_dir,
+        archive_root=tmp_path / "archives",
+    )
+
+    assert active_dir.exists()
+    assert list(active_dir.iterdir()) == []
+    assert registry == registry_copy
+    assert scoring_copy["season"] == 2027
+    assert result["archived_files"] == []
+
+
+def test_menu_choice_5_archival_reset(monkeypatch, tmp_path):
+    registry = full_registry(statuses={"Q1": "ongoing"}, metrix_ids={"Q1": 123456})
+    answers = iter(["5", "NOLLAA 2027", "0"])
+    calls = []
+    monkeypatch.setattr(
+        metrix_fgsmh,
+        "lue_kilpailurekisteri",
+        lambda: registry,
+    )
+    monkeypatch.setattr(
+        metrix_fgsmh,
+        "valmistele_aktiivisen_vuoden_nollaus",
+        lambda rekisteri: {
+            "year": 2027,
+            "active_dir": tmp_path / "data" / "2027",
+            "archive_dir": tmp_path / "data" / "archives" / "2027",
+            "source_files": [],
+        },
+    )
+    monkeypatch.setattr(
+        metrix_fgsmh,
+        "nollaa_aktiivinen_kilpailuvuosi",
+        lambda rekisteri, confirmation: calls.append(confirmation) or {
+            "archive_dir": tmp_path / "data" / "archives" / "2027"
+        },
+    )
+
+    metrix_fgsmh.kaynnista_cli(
+        input_func=lambda _prompt: next(answers),
+        output_func=lambda _text: None,
+    )
+
+    assert calls == ["NOLLAA 2027"]
+
+
+def test_no_protour_update_option_does_not_write_or_add_excel_section(
+    tmp_path,
+    monkeypatch,
+):
+    registry = full_registry(
+        statuses={"Q1": "ongoing"},
+        metrix_ids={"Q1": 123456},
+    )
+    api_data = {
+        "Competition": {
+            "ID": 123456,
+            "Name": "FGSMH Q1",
+            "TourResults": [
+                {
+                    "UserID": "101",
+                    "Name": "Pelaaja",
+                    "EventResults": [70],
+                }
+            ],
+            "Events": [{"ID": 11, "Name": "Kisa 1"}],
+        }
+    }
+    mock_main_dependencies(monkeypatch, tmp_path, registry, api_data)
+    monkeypatch.setattr(
+        metrix_fgsmh,
+        "paivita_pro_tour_tulosaineisto",
+        lambda *_args, **_kwargs: pytest.fail(
+            "valinta 2 ei saa päivittää Pro Tour -aineistoa"
+        ),
+    )
+
+    metrix_fgsmh.main(
+        [
+            "--competition-id",
+            "123456",
+            "--no-protour-update",
+        ]
+    )
+
+    workbook = tmp_path / "excel-export" / "FGSMH_Sarjataulukko_123456.xlsx"
+    assert workbook.exists()
+    assert "Pro_Tour" not in pd.ExcelFile(workbook).sheet_names
 
 
 def test_quarterly_api_run_updates_series_storage_and_excel(tmp_path, monkeypatch):

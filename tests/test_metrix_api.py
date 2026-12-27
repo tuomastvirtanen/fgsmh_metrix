@@ -221,6 +221,38 @@ def test_aggregate_only_player_is_marked_unknown_and_not_scored():
         metrix_fgsmh.laske_uudet_pisteet(df, ["1. Tali"])
 
 
+def test_tourresults_fallback_resolves_parent_talvi_tali_style_results():
+    competition = {
+        "Name": "Talvi-Tali",
+        "Results": [],
+        "SubCompetitions": [],
+        "TourResults": [
+            {
+                "UserID": "54978",
+                "Name": "Tero Hämäläinen",
+                "Place": 1,
+                "EventResults": [37, 16],
+                "Total": 53,
+            },
+            {
+                "UserID": "42450",
+                "Name": "Oskari Karttunen",
+                "Place": 2,
+                "EventResults": [39, 15],
+                "Total": 54,
+            },
+        ],
+    }
+
+    players = metrix_fgsmh._poimi_viikkokisan_yksittaiset_pelaajat(
+        competition
+    )
+
+    assert players["54978"]["status"] == "FINISHED"
+    assert players["54978"]["sum"] == 53
+    assert players["42450"]["sum"] == 54
+
+
 def test_subcompetition_results_are_used_when_direct_results_are_empty():
     competition = {
         "Name": "Q2",

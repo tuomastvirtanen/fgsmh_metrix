@@ -5,6 +5,8 @@ import argparse
 import json
 import os
 import re
+import sys
+import shutil
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,6 +20,36 @@ SCORING_2027_PATH = CONFIG_DIR / "scoring_2027.json"
 COMPETITIONS_2027_PATH = CONFIG_DIR / "competitions_2027.json"
 DATA_DIR = Path("data") / "2027"
 EXCEL_EXPORT_DIR = Path("excel-export")
+
+
+PRO_TOUR_TERMINAL_COLORS = {
+    "completed": "\033[38;2;100;150;216m",
+    "ongoing": "\033[38;2;177;215;255m",
+    "upcoming": "\033[38;2;133;139;148m",
+    "cancelled": "\033[38;2;214;162;91m",
+}
+
+PRO_TOUR_EXCEL_STYLES = {
+    "completed": ("244A83", "FFFFFF"),
+    "ongoing": ("BDDDFB", "17365D"),
+    "upcoming": ("545B66", "FFFFFF"),
+    "cancelled": ("F2D5A0", "5D3B0A"),
+}
+
+
+def _ansi_output_enabled():
+    if os.environ.get("NO_COLOR") is not None:
+        return False
+    return bool(getattr(sys.stdout, "isatty", lambda: False)())
+
+
+def _ansi_color(text, status):
+    if not _ansi_output_enabled():
+        return str(text)
+    color = PRO_TOUR_TERMINAL_COLORS.get(status)
+    if color is None:
+        return str(text)
+    return f"{color}{text}\033[0m"
 
 
 def lue_json_tiedosto(tiedostopolku):
@@ -106,6 +138,13 @@ def validoi_kilpailurekisteri(config):
     default_competition = config.get("default_competition")
     if default_competition not in competitions:
         raise ValueError("default_competition ei viittaa rekisterin kilpailuun")
+    default_metrix_id = config.get("default_metrix_id")
+    if default_metrix_id is not None and (
+        isinstance(default_metrix_id, bool)
+        or not isinstance(default_metrix_id, int)
+        or default_metrix_id <= 0
+    ):
+        raise ValueError("default_metrix_id tulee olla positiivinen kokonaisluku")
 
     seen_ids = set()
     valid_types = {"series", "single"}
@@ -167,6 +206,176 @@ def validoi_kilpailurekisteri(config):
 
 def lue_kilpailurekisteri(tiedostopolku=COMPETITIONS_2027_PATH):
     return validoi_kilpailurekisteri(lue_json_tiedosto(tiedostopolku))
+
+
+def lue_aktiivinen_oletuskilpailu(rekisteri):
+    """Palauttaa oletuskilpailun event-id:n, nimen ja Metrix-tunnuksen."""
+    default_metrix_id = rekisteri.get("default_metrix_id")
+    default_event_id = rekisteri["default_competition"]
+    default_config = rekisteri["competitions"][default_event_id]
+    metrix_id = (
+        default_metrix_id
+        if default_metrix_id is not None
+        else default_config.get("metrix_id")
+    )
+    name = (
+        default_event_id
+        if default_metrix_id is not None
+        else default_event_id
+    )
+    return default_event_id, name, metrix_id
+
+
+def aseta_oletuskilpailu(metrix_id, config_path=COMPETITIONS_2027_PATH):
+    """Tallentaa annetun Metrix-tunnuksen pysyväksi oletuskilpailuksi."""
+    try:
+        parsed_id = int(metrix_id)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Oletuskilpailun Metrix-tunnuksen tulee olla positiivinen kokonaisluku") from exc
+    if isinstance(metrix_id, bool) or parsed_id <= 0:
+        raise ValueError("Oletuskilpailun Metrix-tunnuksen tulee olla positiivinen kokonaisluku")
+
+    with open(config_path, "r", encoding="utf-8") as config_file:
+        config = json.load(config_file)
+    config = validoi_kilpailurekisteri(config)
+
+    matching_event_id = None
+    for event_id, competition in config["competitions"].items():
+        if competition.get("metrix_id") == parsed_id:
+            matching_event_id = event_id
+            break
+
+    if matching_event_id is not None:
+        config["default_competition"] = matching_event_id
+        config.pop("default_metrix_id", None)
+    else:
+        config["default_metrix_id"] = parsed_id
+
+    temporary_path = None
+    try:
+        config_dir = Path(config_path).parent
+        config_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=config_dir,
+            prefix=".competitions.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            json.dump(config, temporary, ensure_ascii=False, indent=2)
+            temporary.write("\n")
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.replace(temporary_path, config_path)
+        temporary_path = None
+    finally:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink()
+            except FileNotFoundError:
+                pass
+    return parsed_id
+
+
+def valmistele_aktiivisen_vuoden_nollaus(
+    rekisteri,
+    data_dir=None,
+    archive_root=None,
+):
+    """Luo turvallisen nollauksen esikatselun ilman tiedostomuutosia."""
+    if not isinstance(rekisteri, dict):
+        raise ValueError("Kilpailurekisteri on puutteellinen")
+    year = rekisteri.get("season")
+    if isinstance(year, bool) or not isinstance(year, int) or year <= 0:
+        raise ValueError("Aktiivisen kilpailuvuoden tunnus on puutteellinen")
+
+    active_dir = Path(data_dir) if data_dir is not None else Path("data") / str(year)
+    archive_root = Path(archive_root) if archive_root is not None else Path("data") / "archives"
+    archive_dir = archive_root / str(year)
+    source_files = (
+        sorted(path for path in active_dir.glob("*.json") if path.is_file())
+        if active_dir.exists()
+        else []
+    )
+    return {
+        "year": year,
+        "active_dir": active_dir,
+        "archive_dir": archive_dir,
+        "source_files": source_files,
+    }
+
+
+def nollaa_aktiivinen_kilpailuvuosi(
+    rekisteri,
+    confirmation,
+    data_dir=None,
+    archive_root=None,
+):
+    """Arkistoi ja tyhjentää aktiivisen vuoden tulosaineiston vahvistuksen jälkeen."""
+    preview = valmistele_aktiivisen_vuoden_nollaus(
+        rekisteri,
+        data_dir=data_dir,
+        archive_root=archive_root,
+    )
+    year = preview["year"]
+    required_confirmation = f"NOLLAA {year}"
+    if confirmation != required_confirmation:
+        raise ValueError(
+            f"Nollaus peruutettiin; vahvistus vaaditaan muodossa {required_confirmation}"
+        )
+
+    active_dir = preview["active_dir"]
+    archive_dir = preview["archive_dir"]
+    source_files = preview["source_files"]
+
+    if archive_dir.exists():
+        raise ValueError(
+            f"Arkisto kohteessa {archive_dir} on jo olemassa; vanhaa arkistoa ei korvata"
+        )
+
+    archive_dir.parent.mkdir(parents=True, exist_ok=True)
+    archive_dir.mkdir()
+    copied_files = []
+    try:
+        for source_file in source_files:
+            copied_file = archive_dir / source_file.name
+            if copied_file.exists():
+                raise OSError(f"Arkistokohde on jo olemassa: {copied_file}")
+            shutil.copy2(source_file, copied_file)
+            copied_files.append(copied_file)
+    except Exception:
+        for copied_file in copied_files:
+            try:
+                copied_file.unlink()
+            except FileNotFoundError:
+                pass
+        try:
+            archive_dir.rmdir()
+        except OSError:
+            pass
+        raise
+
+    active_dir.mkdir(parents=True, exist_ok=True)
+    removed_files = []
+    try:
+        for source_file in source_files:
+            source_file.unlink()
+            removed_files.append(source_file)
+    except Exception as exc:
+        for source_file in removed_files:
+            archive_file = archive_dir / source_file.name
+            if archive_file.exists():
+                shutil.copy2(archive_file, source_file)
+        raise OSError(f"Aktiivista tulosaineistoa ei voitu tyhjentää: {exc}") from exc
+
+    return {
+        "year": year,
+        "active_dir": active_dir,
+        "archive_dir": archive_dir,
+        "archived_files": [archive_dir / path.name for path in source_files],
+    }
 
 
 def tunnista_pro_tour_kisa(kilpailu_id, rekisteri):
@@ -1066,7 +1275,17 @@ def tulosta_pro_tour_sarjataulukko(standings, event_states, warnings):
     print("\n" + "=" * table_width)
     print(" PRO TOUR 2027")
     print("=" * table_width)
-    print(" ".join(f"{header:>{width}}" for header, width in zip(headers, widths)))
+    rendered_headers = [f"{headers[0]:>{widths[0]}}", f"{headers[1]:>{widths[1]}}"]
+    for event_id, header in zip(PRO_TOUR_EVENT_IDS, headers[2:-2]):
+        width = widths[len(rendered_headers)]
+        rendered_headers.append(
+            _ansi_color(f"{header:>{width}}", event_states[event_id]["status"])
+        )
+    rendered_headers.extend(
+        f"{header:>{width}}"
+        for header, width in zip(headers[-2:], widths[-2:])
+    )
+    print(" ".join(rendered_headers))
     print("-" * table_width)
 
     if standings.empty:
@@ -1077,12 +1296,23 @@ def tulosta_pro_tour_sarjataulukko(standings, event_states, warnings):
                 str(int(row["Sarjasijoitus"])),
                 str(row["PELAAJA"])[:20],
             ]
-            values.extend(
-                _pro_tour_terminal_cell(row, event_id, event_states)
-                for event_id in PRO_TOUR_EVENT_IDS
+            rendered = [
+                f"{values[0]:>{widths[0]}}",
+                f"{values[1]:>{widths[1]}}",
+            ]
+            for event_id, width in zip(PRO_TOUR_EVENT_IDS, widths[2:-2]):
+                value = _pro_tour_terminal_cell(row, event_id, event_states)
+                rendered.append(
+                    _ansi_color(f"{value:>{width}}", event_states[event_id]["status"])
+                )
+            rendered.extend(
+                f"{value:>{width}}"
+                for value, width in zip(
+                    [str(int(row["VIR"])), str(int(row["YHT"]))],
+                    widths[-2:],
+                )
             )
-            values.extend([str(int(row["VIR"])), str(int(row["YHT"]))])
-            print(" ".join(f"{value:>{width}}" for value, width in zip(values, widths)))
+            print(" ".join(rendered))
 
     print(f"Teoreettinen enimmäispistemäärä: {pro_tour_teoreettinen_maksimi(event_states)}")
     print(
@@ -1129,16 +1359,42 @@ def lisaa_pro_tour_excel(writer, standings, event_states, warnings):
     report.to_excel(writer, sheet_name="Pro_Tour", index=False)
 
     worksheet = writer.book["Pro_Tour"]
-    from openpyxl.styles import PatternFill
+    from openpyxl.styles import Font, PatternFill
 
-    gray_fill = PatternFill(fill_type="solid", fgColor="BFBFBF")
+    for event_index, event_id in enumerate(PRO_TOUR_EVENT_IDS, start=3):
+        status = event_states[event_id]["status"]
+        style = PRO_TOUR_EXCEL_STYLES.get(status)
+        if style is not None:
+            background, foreground = style
+            header_cell = worksheet.cell(row=1, column=event_index)
+            header_cell.fill = PatternFill(
+                fill_type="solid",
+                fgColor=background,
+            )
+            header_cell.font = Font(
+                name=header_cell.font.name,
+                size=header_cell.font.size,
+                bold=True,
+                color=foreground,
+            )
+
     for row_index, (_, row) in enumerate(standings.iterrows(), start=2):
         for event_index, event_id in enumerate(PRO_TOUR_EVENT_IDS, start=3):
-            if (
-                event_states[event_id]["status"] == "ongoing"
-                and pd.notna(row[event_id])
-            ):
-                worksheet.cell(row=row_index, column=event_index).fill = gray_fill
+            status = event_states[event_id]["status"]
+            style = PRO_TOUR_EXCEL_STYLES.get(status)
+            if style is not None:
+                background, foreground = style
+                cell = worksheet.cell(row=row_index, column=event_index)
+                cell.fill = PatternFill(
+                    fill_type="solid",
+                    fgColor=background,
+                )
+                cell.font = Font(
+                    name=cell.font.name,
+                    size=cell.font.size,
+                    bold=bool(status == "ongoing"),
+                    color=foreground,
+                )
 
     if warnings:
         warning_row = worksheet.max_row + 2
@@ -1329,6 +1585,54 @@ def _poimi_viikkokisan_yksittaiset_pelaajat(competition):
     subcompetitions = competition.get("SubCompetitions")
     if isinstance(subcompetitions, list) and subcompetitions:
         return muotoile_viikkokisan_alikierrostulokset(subcompetitions)
+
+    tour_results = competition.get("TourResults")
+    if isinstance(tour_results, list) and tour_results:
+        players = {}
+        for individual in tour_results:
+            if not isinstance(individual, dict):
+                continue
+            raw_uid = individual.get("UserID")
+            if raw_uid is None or isinstance(raw_uid, bool):
+                continue
+            uid = str(raw_uid).strip()
+            if not uid or uid == "0":
+                continue
+
+            status = "UNKNOWN"
+            metrix_status = individual.get("DNF")
+            place = individual.get("Place")
+            try:
+                place_number = float(place)
+            except (TypeError, ValueError):
+                place_number = None
+            valid_place = (
+                place_number is not None
+                and place_number.is_integer()
+                and place_number > 0
+            )
+            total = individual.get("Total")
+            try:
+                valid_total = (
+                    float(total) is not None
+                    and not isinstance(total, bool)
+                )
+            except (TypeError, ValueError):
+                valid_total = False
+            if valid_place and valid_total:
+                status = "FINISHED"
+            if "DNF" in individual:
+                status, metrix_status = _metrix_kilpailutila(individual)
+
+            players[uid] = {
+                "name": individual.get("Name") or individual.get("Nimi") or "Tuntematon",
+                "status": status,
+                "sum": total,
+                "metrix_status": metrix_status,
+                "withdrawals": [],
+            }
+        if players:
+            return players
 
     return {}
 
@@ -1927,12 +2231,183 @@ def laske_viikkopisteet_sääntöversiolla(
     raise ValueError(f"Tuntematon viikkokisan sääntöversio: {rule_version}")
 
 
+def kysy_kilpailutunnus(default_metrix_id=None, input_func=None):
+    """Kysyy kilpailutunnuksen; tyhjä vastaus käyttää pysyvää oletusta."""
+    if input_func is None:
+        input_func = input
+    prompt = "Syötä Metrix Competition ID"
+    if default_metrix_id is not None:
+        prompt += f" [{default_metrix_id}]"
+    try:
+        value = input_func(f"{prompt}: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        raise ValueError("Kilpailutunnuksen kysely keskeytettiin")
+    if not value:
+        if default_metrix_id is None:
+            raise ValueError("Metrix ID:tä ei ole asetettu oletuskilpailulle")
+        return str(default_metrix_id)
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Metrix Competition ID:n tulee olla positiivinen kokonaisluku") from exc
+    if parsed <= 0:
+        raise ValueError("Metrix Competition ID:n tulee olla positiivinen kokonaisluku")
+    return str(parsed)
+
+
+def tulosta_paavalikko(rekisteri):
+    _, _, default_metrix_id = lue_aktiivinen_oletuskilpailu(rekisteri)
+    season = rekisteri["season"]
+    default_name = rekisteri["default_competition"]
+    print("=" * 49)
+    print(" FGSMH METRIX")
+    print(f" Kilpailuvuosi: {season}")
+    if default_metrix_id is not None:
+        print(
+            f" Oletuskilpailu: {default_name} "
+            f"(Metrix ID: {default_metrix_id})"
+        )
+    else:
+        print(f" Oletuskilpailu: {default_name} (Metrix ID: ei asetettu)")
+    print("=" * 49)
+    print(" 1. Aseta oletuskilpailu")
+    print(" 2. Laske kilpailun tulokset")
+    print(" 3. Laske kilpailun tulokset ja päivitä Pro Tour")
+    print(" 4. Laske vain Pro Tour paikallisesta aineistosta")
+    print(" 5. Kilpailuvuoden hallinta")
+    print(" 0. Lopeta")
+    print("-" * 49)
+
+
+def kaynnista_cli(input_func=input, output_func=print):
+    """Luuppaa tekstipäävalikon; toimii erillään --protour-only-ajosta."""
+    while True:
+        try:
+            rekisteri = lue_kilpailurekisteri()
+        except (ValueError, OSError) as exc:
+            output_func(f"⚠️ Kilpailurekisteriä ei voitu lukea: {exc}")
+            rekisteri = None
+
+        if rekisteri is not None:
+            tulosta_paavalikko(rekisteri)
+        else:
+            print("=" * 49)
+            print(" FGSMH METRIX")
+            print(" Kilpailuvuosi: ei saatavilla")
+            print("=" * 49)
+            print(" 1. Aseta oletuskilpailu")
+            print(" 2. Laske kilpailun tulokset")
+            print(" 3. Laske kilpailun tulokset ja päivitä Pro Tour")
+            print(" 4. Laske vain Pro Tour paikallisesta aineistosta")
+            print(" 5. Kilpailuvuoden hallinta")
+            print(" 0. Lopeta")
+            print("-" * 49)
+
+        try:
+            choice = input_func("Valinta: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            output_func("\nLopetetaan.")
+            return
+
+        if choice == "0":
+            return
+        if choice == "1":
+            try:
+                raw_id = input_func(
+                    "Syötä oletuskilpailun Metrix Competition ID: "
+                ).strip()
+                if not raw_id:
+                    output_func("Oletuskilpailua ei muutettu.")
+                    continue
+                aseta_oletuskilpailu(raw_id)
+                output_func("Oletuskilpailu tallennettu.")
+            except (ValueError, OSError, json.JSONDecodeError) as exc:
+                output_func(f"❌ {exc}")
+            continue
+        if choice in {"2", "3"}:
+            try:
+                if rekisteri is None:
+                    raise ValueError("Kilpailurekisteri ei ole käytettävissä")
+                _, _, default_id = lue_aktiivinen_oletuskilpailu(rekisteri)
+                competition_id = kysy_kilpailutunnus(default_id, input_func)
+                main(
+                    [
+                        "--competition-id",
+                        competition_id,
+                        "--no-protour-update"
+                        if choice == "2"
+                        else "--protour-update",
+                    ]
+                )
+            except (ValueError, OSError) as exc:
+                output_func(f"❌ {exc}")
+            continue
+        if choice == "4":
+            main(["--protour-only"])
+            continue
+        if choice == "5":
+            try:
+                if rekisteri is None:
+                    raise ValueError("Kilpailurekisteri ei ole käytettävissä")
+                preview = valmistele_aktiivisen_vuoden_nollaus(rekisteri)
+                output_func(
+                    f"Aktiivinen kilpailuvuosi: {preview['year']}"
+                )
+                output_func(
+                    "Arkistoitavat tiedostot: "
+                    + (
+                        ", ".join(path.name for path in preview["source_files"])
+                        if preview["source_files"]
+                        else "(ei tulosaineistoja)"
+                    )
+                )
+                output_func(f"Arkistoinnin kohde: {preview['archive_dir']}")
+                output_func(
+                    "Säilytetään: kilpailurekisterin Metrix-tunnukset, "
+                    "kilpailutilat, oletuskilpailu ja pistekonfiguraatio"
+                )
+                confirmation = input_func(
+                    f"Vahvista kirjoittamalla NOLLAA {preview['year']}: "
+                ).strip()
+                result = nollaa_aktiivinen_kilpailuvuosi(
+                    rekisteri,
+                    confirmation,
+                )
+                output_func(
+                    f"Aktiivisen vuoden tulosaineisto nollattu. "
+                    f"Arkisto: {result['archive_dir']}"
+                )
+            except (ValueError, OSError) as exc:
+                output_func(f"❌ {exc}")
+            continue
+        output_func("Virheellinen valinta. Valitse 0, 1, 2, 3, 4 tai 5.")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="FGSMH Metrix-laskuri")
     parser.add_argument(
         "--protour-only",
         action="store_true",
         help="Laskee ja tulostaa Pro Tourin vain paikallisista JSON-tiedostoista",
+    )
+    parser.add_argument(
+        "--menu",
+        action="store_true",
+        help="Käynnistä luuppaava tekstipäävalikko",
+    )
+    parser.add_argument(
+        "--competition-id",
+        help="Laskee yhden kilpailutunnuksen ilman interaktiivista kyselyä",
+    )
+    parser.add_argument(
+        "--no-protour-update",
+        action="store_true",
+        help="Laskee kilpailutulokset päivittämättä Pro Tour -aineistoa",
+    )
+    parser.add_argument(
+        "--protour-update",
+        action="store_true",
+        help="Laskee kilpailutulokset ja päivittää Pro Tour -aineiston",
     )
     args = parser.parse_args(argv)
 
@@ -1954,6 +2429,17 @@ def main(argv=None):
         except ValueError as exc:
             print(f"❌ Pro Tour -taulukkoa ei voitu muodostaa: {exc}")
         return
+    if args.menu:
+        kaynnista_cli()
+        return
+    if (
+        args.competition_id is None
+        and getattr(sys.stdin, "isatty", lambda: False)()
+    ):
+        kaynnista_cli()
+        return
+
+    update_pro_tour = not args.no_protour_update
 
     pro_tour_rekisteri = None
     pro_tour_event_id = None
@@ -1972,15 +2458,14 @@ def main(argv=None):
         print(f"⚠️ Pro Tour -rekisteriä ei voitu lukea: {exc}")
         default_metrix_id = None
 
-    prompt = "Syötä Metrix Competition ID"
-    if default_metrix_id is not None:
-        prompt += f" [{default_metrix_id}]"
-    kisa_id = input(f"{prompt}: ").strip()
-    if not kisa_id:
-        if default_metrix_id is None:
-            print("❌ Metrix ID:tä ei ole asetettu kilpailurekisterin oletuskilpailulle.")
+    if args.competition_id is not None:
+        kisa_id = args.competition_id
+    else:
+        try:
+            kisa_id = kysy_kilpailutunnus(default_metrix_id)
+        except ValueError as exc:
+            print(f"❌ {exc}")
             return
-        kisa_id = str(default_metrix_id)
 
     if pro_tour_rekisteri is not None:
         pro_tour_event_id = tunnista_pro_tour_kisa(kisa_id, pro_tour_rekisteri)
@@ -2103,21 +2588,22 @@ def main(argv=None):
             print(f"❌ Tuloksia ei pisteytetty: {exc}")
             return
 
-    try:
-        if pro_tour_rekisteri is None:
-            raise ValueError("Pro Tour -rekisteri ei ole käytettävissä")
-        event_id = paivita_pro_tour_tulosaineisto(
-            kisa_id,
-            json_data,
-            df_uusi,
-            pro_tour_rekisteri,
-            data_dir=DATA_DIR,
-            result_json_data=result_json_data,
-        )
-        if event_id:
-            print(f"💾 Pro Tour -aineisto päivitetty: {event_id}")
-    except ValueError as exc:
-        print(f"⚠️ Pro Tour -aineistoa ei päivitetty: {exc}")
+    if update_pro_tour:
+        try:
+            if pro_tour_rekisteri is None:
+                raise ValueError("Pro Tour -rekisteri ei ole käytettävissä")
+            event_id = paivita_pro_tour_tulosaineisto(
+                kisa_id,
+                json_data,
+                df_uusi,
+                pro_tour_rekisteri,
+                data_dir=DATA_DIR,
+                result_json_data=result_json_data,
+            )
+            if event_id:
+                print(f"💾 Pro Tour -aineisto päivitetty: {event_id}")
+        except ValueError as exc:
+            print(f"⚠️ Pro Tour -aineistoa ei päivitetty: {exc}")
 
     tiedostonimi = EXCEL_EXPORT_DIR / f"FGSMH_Sarjataulukko_{kisa_id}.xlsx"
     try:
@@ -2126,26 +2612,31 @@ def main(argv=None):
             df_sarjataulukko.to_excel(writer, sheet_name='Sarjapisteet', index=False)
             df_tulokset.to_excel(writer, sheet_name='Heitetyt_Tulokset', index=False)
             df_uusi.to_excel(writer, sheet_name='uusi_Pisteet', index=False)
-            try:
-                pro_tour_rekisteri = lue_kilpailurekisteri()
-                pro_tour_pisteet = lue_pistekonfiguraatio()
-                pro_tour_standings, pro_tour_states, pro_tour_warnings = (
-                    laske_pro_tour_sarjataulukko(
-                        pro_tour_rekisteri,
-                        pro_tour_pisteet,
-                        data_dir=DATA_DIR,
+            if update_pro_tour:
+                try:
+                    pro_tour_rekisteri = lue_kilpailurekisteri()
+                    pro_tour_pisteet = lue_pistekonfiguraatio()
+                    pro_tour_standings, pro_tour_states, pro_tour_warnings = (
+                        laske_pro_tour_sarjataulukko(
+                            pro_tour_rekisteri,
+                            pro_tour_pisteet,
+                            data_dir=DATA_DIR,
+                        )
                     )
-                )
-                lisaa_pro_tour_excel(
-                    writer,
-                    pro_tour_standings,
-                    pro_tour_states,
-                    pro_tour_warnings,
-                )
-            except ValueError as exc:
-                pro_tour_warnings = [str(exc)]
+                    lisaa_pro_tour_excel(
+                        writer,
+                        pro_tour_standings,
+                        pro_tour_states,
+                        pro_tour_warnings,
+                    )
+                except ValueError as exc:
+                    pro_tour_warnings = [str(exc)]
+                    pro_tour_standings = None
+                    pro_tour_states = None
+            else:
                 pro_tour_standings = None
                 pro_tour_states = None
+                pro_tour_warnings = []
         
         print(f"\n✅ Tallennettu: {tiedostonimi}")
         

@@ -69,15 +69,78 @@ Historiallisista aineistoristiriidoista tiedetään:
   osakilpailun `Results` ja `SubCompetitions` eivät sisällä
   henkilökohtaisia rivejä. Tämän oikeaa henkilökohtaista tuloslähdettä
   ei ole vahvistettu.
-- Q4:n 7. Talvi-Tali (3805827) palautti kvartaalissa tulosarvoja,
-  mutta osakilpailun `Results`, `TourResults` ja `SubCompetitions`
-  eivät sisällä vahvistettavaa henkilökohtaista tulosaineistoa.
+- Q4:n 7. Talvi-Tali (3805827) palautti aikaisemmin osittaisen
+  aineistoristiriidan, koska suora `Results`-aineisto oli tyhjä.
+  Osakilpailun `TourResults` sisältää nyt vahvistetun 26 pelaajan
+  henkilökohtaisen loppusijoituksen, kierrostulokset ja lopputulokset.
+  API:ssa löytyvillä kierrostunnuksilla `3837521` ja `3837517` on
+  sama 26 pelaajan UserID-joukko ja samat kierrosarvot. Tämä vahvistaa
+  Talvi-Tali-tulokset, eikä niitä korvata `EventResults`-arvauksella.
 
 Näitä ei korvata kvartaalin aggregaatilla. Jos myöhemmin osoitetaan
 metodiin kuuluva erillinen tuloslähde, se lisätään rekisteriin eikä
 historiallista tunnuspoikkeusta kovakoodata jäsennyspalveluun.
 
-## 4. Weekly series scoring implementation
+## 4. CLI implementation
+
+Normaali terminaliajo käyttää luuppaavaa tekstipäävalikkoa.
+Päävalikko lukee kilpailuvuoden ja oletuskilpailun kilpailurekisteristä.
+Pysyvä oletus tallennetaan `config/competitions_2027.json`-tiedostoon
+`default_metrix_id`-kenttään, kun tunnus ei ole rekisteröityyn
+osakilpailuun kuuluva tunnus. Rekisteröity tunnus asettaa samalla
+`default_competition`-kentän vastaavaan kilpailuun.
+
+Valinta 2 käyttää nykyistä kilpailulaskentaa ja ohittaa sekä
+Pro Tour -JSON-tallennuksen että Excelin Pro_Tour-välilehden.
+Valinta 3 päivittää vain käsiteltävän rekisteröidyn osakilpailun
+aineiston. Valinta 4 käyttää ainoastaan paikallisia JSON-tiedostoja.
+`--protour-only` säilytetään erillisenä komentorivitoimintona.
+
+### 4.1 Pro Tour -raportin visuaalinen esitys
+
+Terminaali käyttää kilpailutilan 24-bittisiä ANSI-teksti‌värejä.
+Väritys poistetaan `NO_COLOR`-ympäristömuuttujalla tai kun stdout ei ole
+interaktiivinen. Sarakekohtainen näkyvä leveys lasketaan ANSI-koodeista
+riippumatta.
+
+Excelin otsikot ja pistesolut käyttävät tilakohtaisia täyttö- ja
+tekstivärejä. Tavalliset pistemäärät säilytetään numeerisina; tilamerkinnät
+eivät muuta pisteytyssääntöä eikä tallennettavaa tulosaineistoa.
+
+### 4.2 Aktiivisen kilpailuvuoden nollaus
+
+Päävalinnan valinta 5 nollaa vain rekisterin aktiivisen vuoden
+tulosaineiston. Toteutus käyttää kiinteää nykyistä vuosipolkua
+`data/<vuosi>/`. Arkisto luodaan aikaleimattomana hakemistona
+`data/archives/<vuosi>/`.
+
+Arkistohakemisto tarkistetaan ennen tiedostojen kopiota. Jos kohde on
+jo olemassa, vanhaa arkistoa ei korvata eikä aktiivista aineistoa
+muuteta. Kopiointi epäonnistuessa aktiiviset JSON-tiedostot säilytetään
+sellaisenaan ja osittain luotu arkisto poistetaan.
+
+Nollaus säilyttää kilpailurekisterin, pistekonfiguraation,
+Metrix-tunnukset, kilpailutilat ja oletuskilpailun. Se ei tee API-hakua
+eikä koske muita vuosihakemistoja. Uuden vuosinumeron alustaminen ei ole
+kuulunut tähän toteutukseen, koska nykyiset asetus- ja tulospolut ovat
+kiinteässä 2027-muodossa.
+
+### 4.3 Todellisen aineiston hyväksymistestaus 27.12.2026
+
+Todellisella vuoden 2026 Q4-aineistolla testattiin vuoden 2027 1–100-
+pisteytys. Q4:n sarjataulukko, Pro Tour -taulukko ja Excel-raportti
+muodostuivat onnistuneesti.
+
+Meikun aiemmin tallennettu vanhentunut JSON-aineisto ei sisältänyt
+uuden DNF-pisteytyksen edellyttämiä sijoituksia. Uudelleenlaskennan
+jälkeen Antti Sukava sai 165 DNF-pistettä ja 2005 kokonaispistettä;
+Jani Huttunen sai 165 DNF-pistettä ja 1140 kokonaispistettä.
+Sarjasijoitukset päivittyivät ja DNF-merkintä näkyi raportissa.
+
+Tulos on todellisen aineiston hyväksymistestaus, ei vuoden 2026
+virallinen takautuva tulos.
+
+## 5. Weekly series scoring implementation
 
 Lähdekoodi erottaa eksplisiittisesti vuoden 2026 historiallisen
 101–1-vertailumallin kaavalla

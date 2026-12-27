@@ -58,6 +58,52 @@ uv run metrix_fgsmh.py --protour-only
 # Onnistuu myös pythonin venv:llä lisäämällä pandas ja openpyxl modulet (esim. pip:lla)
 ```
 
+## Päävalikko
+
+Normaali interaktiivinen ajo avaa luuppaavan päävalikon, joka näyttää
+kilpailuvuoden ja oletuskilpailun. Valinnat ovat:
+
+- 1: aseta pysyvä oletuskilpailun Metrix-tunnus
+- 2: laske kilpailun tulokset päivittämättä Pro Tour -aineistoa
+- 3: laske tulokset ja päivitä valitun rekisteröidyn osakilpailun aineisto
+- 4: laske Pro Tour vain paikallisesta aineistosta
+- 5: hallitse aktiivisen kilpailuvuoden paikallisia tulosaineistoja
+- 0: lopeta
+
+Kilpailutunnusta kysyttäessä Enter käyttää tallennettua oletustunnusta.
+Manuaalisesti annettu tunnus koskee vain kyseistä ajokertaa.
+
+`--protour-only` säilytetään erillisenä ei-interaktiivisena toimintona.
+
+## Kilpailuvuoden hallinta
+
+Päävalinnan 5 toiminnoista aktiivisen vuoden nollaus arkistoi paikallisen
+`data/<vuosi>/`-tulosaineiston aikaleimattomaan
+`data/archives/<vuosi>/`-hakemistoon. Nollaus ei tee Metrix API -kutsuja,
+eikä muuta kilpailurekisteriä, pistetietoja tai oletuskilpailua.
+
+Toiminto näyttää aktiivisen vuoden, arkistoitavat tiedostot, arkistokohteen
+ja säilytettävät asetukset. Vahvistus vaaditaan muodossa `NOLLAA 2027`.
+Jos kohde on jo olemassa tai arkistointi epäonnistuu, aktiivista
+tulosaineistoa ei tyhjennetä.
+
+Nykyinen toteutus tukee aktiivisen 2027-vuoden turvallista nollausta.
+Yleiskäyttöinen uuden 2028- tai muun vuoden alustaminen on jätetty
+erilliseksi jatkokehitystyöksi, koska tulos- ja asetustiedostopolut ovat
+nykyisessä toteutuksessa vuoden 2027 kiinteitä polkuja.
+
+## Pro Tour -raportin viimeistely
+
+Terminaaliraportissa kilpailun tilaa vastaava 24-bittinen teksti väritetään
+completed-, ongoing-, upcoming- ja cancelled-tiloissa. Terminaalin väri
+poistetaan automaattisesti `NO_COLOR`-ympäristömuuttujan ollessa asetettu
+tai kun tuloste ei ole interaktiivisessa terminaalissa.
+
+Excelin Pro_Tour-välilehdessä sarakeotsikoille ja kilpailukohtaisille
+pistesoluille asetetaan tilakohtainen täyttö- ja tekstiväri. Tavalliset
+pisteet säilyvät numeerisina. DNF, DNS, DSQ, puuttuva ja ristiriitainen
+aineisto säilytetään selkeinä tekstimerkintöinä.
+
 ## Pro Tour 2027
 
 Vuoden 2027 seitsemän osakilpailun rakenne määritellään tiedostossa
@@ -120,6 +166,40 @@ pisteitä. Kvartaalin `TourResults.EventResults` ei sisällä
 osakilpailukohtaista tilatietoa kaikissa tarkastetuissa vastauksissa,
 joten ohjelma ei päättele DNF/DNS/DSQ-tilaa pelkästä nollasta tai
 puuttuvasta arvosta. Tämä API-lähteen rajoite on kuvattu DESIGN.md:ssä.
+
+## Hyväksymistestaus 27.12.2026
+
+Todellisella vuoden 2026 Q4-aineistolla testattiin vuoden 2027 1–100-
+pisteytys:
+
+- Q4:n sarjataulukko muodostui uudella pistekaavalla.
+- Pro Tour -taulukko muodostui.
+- Excel-raportti muodostui ja näytti DNF-pisteet.
+
+Meikun aikaisemmin tallennettu vanhentunut JSON-aineisto ei sisältänyt
+uuden DNF-pisteytyksen edellyttämiä sijoituksia. Uudelleenlaskennan
+jälkeen todettiin:
+
+- Antti Sukava: 165 DNF-pistettä, kokonaispisteet 2005.
+- Jani Huttunen: 165 DNF-pistettä, kokonaispisteet 1140.
+- Sarjasijoitukset päivittyivät oikein.
+- DNF-merkintä ja DNF-pisteet näkyivät raportissa yhdessä.
+
+Nämä tulokset ovat todellisen aineiston hyväksymistestausta, eivät
+vuoden 2026 virallisia tuloksia.
+
+## Tuotantoonottotarkistus 4.1.2027
+
+- [ ] Lopullinen koodikatselmointi.
+- [ ] Koko `uv run pytest -q`-testipaketin ajaminen.
+- [ ] Aloitusbannerin version ja sääntötekstin tarkistus.
+- [ ] CLI-päävalikon, terminaalivärityksen ja Excel-raportoinnin tarkistus.
+- [ ] Testiaineiston turvallinen arkistointi ja nollaus.
+- [ ] Paikallisen vuoden 2027 tuotantokonfiguraation alustaminen.
+- [ ] Vuoden 2026 testikilpailutunnusten poistaminen aktiivisesta konfiguraatiosta.
+- [ ] Q1/2027-kilpailun tunnuksen ja oletuskilpailun asettaminen.
+- [ ] Tulevien osakilpailujen tilojen tarkistaminen.
+- [ ] Git-merge ja tuotantoversion tagitus käyttäjän toimesta.
 
 ## Uuden kilpailuvuoden käyttöönotto
 

@@ -30,6 +30,8 @@ vähenee toistuvissa ajokerroissa.
 
 ## 3. CLI-01 – Luuppaava päävalikko
 
+**Tila:** Toteutettu nykyisessä toiminnassa.
+
 **Tavoite:** Toistuvat kilpailulaskennat onnistuvat käynnistämättä
 ohjelmaa aina uudelleen.
 
@@ -124,6 +126,8 @@ Valinta 4:
 - Aiemmat regressiotestit läpäisevät edelleen.
 
 ## 4. REPORT-01 – Pro Tour -raportin väritys
+
+**Tila:** Toteutettu nykyisessä terminaali- ja Excel-raportissa.
 
 **Tavoite:** Kilpailun tila tunnistetaan nopeasti yhdellä silmäyksellä.
 Väri ilmaisee kilpailun tilaa, ei pistemäärää tai pelaajan menestystä.
@@ -254,7 +258,21 @@ vahvistettu vuositulos.
 Hyväksymiskriteeri: raportin sarakkeiden muuttaminen ei muuta laskentaa,
 järjestystä, virallisten pisteiden arvoa eikä paikallisia JSON-tiedostoja.
 
-## 5. Toteutusjärjestys
+## 5. Myöhempi kehitys
+
+- Yleiskäyttöinen kilpailuvuoden vaihtaminen ja vuosikohtainen
+  asetusten, tulosaineistojen ja arkistojen hallinta.
+- `schema_version`-kenttä tulosaineistoihin ja
+  yhteensopivuuden sekä vanhojen tiedostojen migrointihallinta.
+- Osakilpailujen API-tulosvälimuisti, jossa noudon
+  onnistuminen, ajanhetki ja invalidointiperuste säilyvät.
+- Laajempi lähdekoodin refaktorointi erillisiin API-, laskenta-,
+  tallennus- ja CLI-kerroksiin.
+- Muut käyttöönoton kannalta tarpeettomat käyttöliittymä- ja
+  raportointiparannukset, kuten yleiskäyttöinen välimuistiasetus
+  ja erilliset tuotantoonottotyökalut.
+
+## 6. Toteutusjärjestys
 
 PRE-01:n sääntöjen yhdenmukaistaminen, historiallisen testiaineiston
 erottaminen sekä DNS/DNF/DSQ- ja peruutussääntöjen testaus on toteutettu.
@@ -268,12 +286,12 @@ käyttöliittymäideoiden arviointia, mutta niitä ei ratkaista käyttöliittym�
 | PRE-02 | Koodikatselmointi ja tarvittava refaktorointi | Omana työvaiheenaan |
 | PRIV-01 | Paikallisten tulos-JSONien ja pelaajatunnisteiden poistaminen/anonymisointi julkisesta Git-aineistosta | Julkisen milestone-version vapautuseste; Git-toimet käyttäjälle |
 | DATA-01 | Statuskentättömien vanhojen tulosaineistojen tuonti- ja vahvistuskäytäntö | Päätettävä; ei saa automaattisesti vahvistaa tilaa |
-| CLI-01 | Luuppaava valikko ja pysyvä oletuskilpailu | Ehdotus |
-| REPORT-01 | Pro Tour -väripaletti ja tilamerkinnät | Ehdotus |
+| CLI-01 | Luuppaava valikko ja pysyvä oletuskilpailu | Toteutettu |
+| REPORT-01 | Pro Tour -väripaletti ja tilamerkinnät | Toteutettu |
 | REPORT-02 | VIR.-sarakkeen esitystavan tarkennus | Päätettävä |
 | REPORT-03 | Erillinen Pro Tour -Excel paikallisajosta | Valinnainen jatkoidea |
 
-## 6. Ohje toteuttavalle agentille
+## 7. Ohje toteuttavalle agentille
 
 1. Lue RULES.md, DESIGN.md, README.md, IDEAS.md sekä nykyinen lähdekoodi ja testit.
 2. Selvitä, mitä tästä kehitysjonosta on jo toteutettu.

@@ -45,6 +45,12 @@ tulokset, kierrokset yhdistetään `UserID`-tunnisteella:
 - Osittaisia kierrostuloksia ei vahvisteta kokonaiseksi suoritukseksi.
 - DNF/DNS/DSQ-säännöt sovelletaan kierros- ja suoritustasolla.
 
+Jos suora `Results`-aineisto ja `SubCompetitions` puuttuvat, mutta
+osakilpailun `TourResults` sisältää henkilökohtaisen loppusijoituksen,
+lopputuloksen ja kierrostulokset, voidaan käytettävyys vahvistaa näistä
+riveistä. Pelkkä sijoitus ei johda DNF/DNS/DSQ-koodiin; DNF-kentän
+merkintä tarvitaan erilliseen tilatulkintaan.
+
 Jos molemmat tuloslähteet puuttuvat, kilpailun suoritus ei ole
 vahvistettu.
 

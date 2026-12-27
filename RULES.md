@@ -121,6 +121,22 @@ Molempia kaavoja voidaan käyttää rinnakkaislaskennassa eksplisiittisellä
 sääntöversion perusteella; kaavaa ei johdeta tiedostonimestä tai
 Metrix-tunnuksesta.
 
+## Hyväksymistestaus 27.12.2026
+
+Todellisella vuoden 2026 Q4-aineistolla testattiin vuoden 2027 1–100-
+pisteytys ja Pro Tour -raportti. Q4:n sarjataulukko, Pro Tour -taulukko
+ja Excel-raportti muodostuivat onnistuneesti.
+
+Meikun uudelleenlaskennassa:
+
+- Antti Sukava sai 165 DNF-pistettä ja kokonaispisteet 2005.
+- Jani Huttunen sai 165 DNF-pistettä ja kokonaispisteet 1140.
+- Sarjasijoitukset päivittyivät.
+- DNF-merkintä ja pisteet näkyivät yhdessä raportissa.
+
+Tämä on todellisen kilpailuaineiston hyväksymistestaus, ei vuoden 2026
+virallisten tulosten takautuva muutos.
+
 ## 4. Pro Tour -pisteytys – päätetty
 
 Vuodesta 2027 alkaen kaikissa seitsemässä osakilpailussa käytetään
