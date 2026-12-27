@@ -14,7 +14,21 @@ on käsitelty omassa työvaiheessaan. IDEAS.md sisältää vain tulevia
 käyttöliittymä- ja raportointiehdotuksia; se ei muuta RULES.md:n sääntöjä.
 Jokainen muutos hyväksytään ja toteutetaan omana rajattuna kokonaisuutenaan.
 
-## 2. CLI-01 – Luuppaava päävalikko
+## 2. CACHE-01 – Metrix-osakilpailujen tulosvälimuisti
+
+**Tavoite:** Tämän toteutuksen osakilpailukohtaisten API-hakujen määrä
+vähenee toistuvissa ajokerroissa.
+
+- Välimuisti voi koskea vain peruttuja, aiemmin pelattuja tai muuten
+  vahvistettuja osakilpailuja.
+- Tulevia ja kesken olevia tuloksia ei cachedataan pitkäaikaisesti.
+- Välimuistin tulee säilyttää Metrix Competition ID, API-vastaus,
+  noutoaika sekä mahdollinen validointivirhe.
+- Käytettyjen ja tallennettujen tulosten tulee säilyä yhtenäisinä
+  myös välimuistin kanssa.
+- Käyttöönottoa ei toteuteta tässä työvaiheessa.
+
+## 3. CLI-01 – Luuppaava päävalikko
 
 **Tavoite:** Toistuvat kilpailulaskennat onnistuvat käynnistämättä
 ohjelmaa aina uudelleen.
@@ -40,7 +54,7 @@ Oletuskilpailun nimi näytetään, jos se on saatavilla paikallisesta
 aineistosta tai rekisteristä. Muussa tapauksessa näytetään tunnus.
 Valikon avaaminen ei itsessään aiheuta Metrix API -kutsua.
 
-### 2.1 Valintojen toiminta
+### 3.1 Valintojen toiminta
 
 | Valinta | Toiminta | Metrix-haku | Pro Tour -aineiston päivitys |
 |---|---|---|---|
@@ -84,7 +98,7 @@ Valinta 4:
   Tämä lisäys voidaan toteuttaa erillisenä työvaiheena.
 - Älä vahvista keskeneräisiä tuloksia tai muuta osakilpailujen aineistoa.
 
-### 2.2 Valikon yleinen toiminta
+### 3.2 Valikon yleinen toiminta
 
 - Palaa päävalikkoon jokaisen toiminnon jälkeen.
 - Virheellinen valinta tai syöte antaa lyhyen, ymmärrettävän
@@ -98,7 +112,7 @@ Valinta 4:
 - Käytä ensisijaisesti nykyisiä riippuvuuksia. Tavallinen tekstivalikko
   riittää; erillistä TUI-kehystä ei tarvitse lisätä.
 
-### 2.3 Hyväksymiskriteerit
+### 3.3 Hyväksymiskriteerit
 
 - Oletustunnus säilyy ohjelman uudelleenkäynnistyksen yli.
 - Enter käyttää oikein oletuskilpailua.
@@ -109,12 +123,12 @@ Valinta 4:
 - Toistuvat ajot, virhesyötteet, peruutus ja lopetus toimivat hallitusti.
 - Aiemmat regressiotestit läpäisevät edelleen.
 
-## 3. REPORT-01 – Pro Tour -raportin väritys
+## 4. REPORT-01 – Pro Tour -raportin väritys
 
 **Tavoite:** Kilpailun tila tunnistetaan nopeasti yhdellä silmäyksellä.
 Väri ilmaisee kilpailun tilaa, ei pistemäärää tai pelaajan menestystä.
 
-### 3.1 Ehdotettu väripaletti
+### 4.1 Ehdotettu väripaletti
 
 Käytä alla olevia täsmällisiä värejä lähtökohtana. Terminaalin värit
 ovat tekstin värejä, eivät taustavärejä. Excelissä värit ovat
@@ -144,7 +158,7 @@ tekstiväreinä vaalean terminaalitaustan palettia. Älä käytä vaaleaa
 sinistä tekstiä valkoisella taustalla. Otsikot erottavat tilat
 myös täyttövärillään.
 
-### 3.2 ANSI-toteutus
+### 4.2 ANSI-toteutus
 
 24-bittinen ANSI-väritys tummalle terminaalitaustalle:
 
@@ -171,7 +185,7 @@ toteutustapaa. Hyödynnä nykyistä raportointikoodia.
 - Ehdotus: lisää tarvittaessa `--no-color`-valitsin. Älä edellytä
   uusia ulkoisia kirjastoja tämän toteuttamiseksi.
 
-### 3.3 Merkinnät ilman värejä
+### 4.3 Merkinnät ilman värejä
 
 Väri ja tieto kilpailun tilasta perustuvat samaan raporttimalliin.
 Älä johda kilpailun vahvistustilaa pelkästään päivämäärästä.
@@ -200,7 +214,7 @@ Esimerkkiselite:
 Merkintöjen lopullinen esitystapa tarkistetaan nykyisen toteutuksen
 ja RULES.md:n kanssa ennen käyttöönottoa.
 
-### 3.4 Hyväksymiskriteerit
+### 4.4 Hyväksymiskriteerit
 
 - Neljä kilpailutilaa ovat visuaalisesti erotettavissa.
 - Teksti on luettavissa tummalla terminaalitaustalla.

@@ -67,10 +67,9 @@ Pro Tour -suorituksia.
 - Nykyinen jaetun sijoituksen periaate säilytetään: esimerkiksi
   1, 2, 2, 4. Samalle sijalle päätyneet saavat samat sijoituspisteet.
 
-### 3.2 Sijoituspisteiden tarkennus – ehdotus, ei vielä toteutuspäätös
+### 3.2 Sijoituspisteiden tarkennus – hyväksytty vuoden 2027 säännöksi
 
-Tavoitteena on, että erilliset sijoituspisteet skaalautuvat aidosti
-välille 1–100:
+Vuoden 2027 erilliset sijoituspisteet skaalautuvat välille 1–100:
 
 - Ensimmäinen sija: 100 pistettä.
 - Yksin viimeiseksi sijoittunut: 1 piste.
@@ -78,13 +77,13 @@ välille 1–100:
 - Osallistumispiste on erillinen lisä, ei osa sijoituspistekaavaa.
 
 Kun hyväksyttyyn sijoitusjärjestykseen kuuluu N pelaajaa (N >= 2)
-ja pelaajan sijoitus on s, ehdotettu kaava on:
+ja pelaajan sijoitus on s, käytetään kaavaa:
 
 ```text
 sijoituspisteet = round(1 + 99 * (N - s) / (N - 1))
 ```
 
-Pyöristyssääntönä ehdotetaan nykyisen laskennan Pythonin round-käytäntöä
+Pyöristyssääntönä käytetään Pythonin round-käytäntöä
 (tasan puolivälissä lähimpään parilliseen kokonaislukuun).
 
 Esimerkki ilman tasatuloksia, kun kilpailussa on 20 pelaajaa:
@@ -100,11 +99,10 @@ Esimerkki ilman tasatuloksia, kun kilpailussa on 20 pelaajaa:
 Jos viimeinen sijoitus on jaettu, yhteinen sijoitus määrää pisteet;
 tällöin viimeiseksi päätyneet eivät välttämättä saa tasan yhtä pistettä.
 
-Yhden pelaajan kilpailussa ehdotetaan 100 sijoituspistettä, jos
-kilpailu hyväksytään muutoin laskentaan. Mahdollisesta osallistujamäärän
-vähimmäisrajasta ei ole tehty päätöstä.
+Yhden pelaajan kilpailussa annetaan 100 sijoituspistettä, jos
+kilpailu hyväksytään muutoin laskentaan.
 
-Kauden kokonaispisteet ehdotetulla mallilla:
+Kauden kokonaispisteet vuoden 2027 mallilla:
 
 ```text
 sarjapisteet = kahdeksan parhaan sijoituspistemäärän summa
@@ -117,12 +115,11 @@ hyväksytyt sijoituspistemääränsä lasketaan mukaan.
 Esimerkiksi 12 hyväksyttyä osallistumista ja kahdeksan voittoa
 tuottaisivat 812 pistettä.
 
-**Hyväksyntä ennen muutosta:** Vuoden 2026 nykyinen 101–1-toteutus
-ja sen regressiotestit säilytetään vertailukohtana. Ehdotettua
-kaavaa arvioidaan rinnakkaislaskennalla samasta lähtöaineistosta.
-Vertailussa tarkastellaan pisteitä, sijoituksia, tasatuloksia ja
-osallistujamäärän vaikutusta. Kaavamuutos otetaan käyttöön vasta,
-kun se on erikseen hyväksytty.
+Vuoden 2026 nykyinen 101–1-toteutus ja sen regressiotestit säilytetään
+vertailukohtana. Vuoden 2027 normaali ajo käyttää 1–100-kaavaa.
+Molempia kaavoja voidaan käyttää rinnakkaislaskennassa eksplisiittisellä
+sääntöversion perusteella; kaavaa ei johdeta tiedostonimestä tai
+Metrix-tunnuksesta.
 
 ## 4. Pro Tour -pisteytys – päätetty
 

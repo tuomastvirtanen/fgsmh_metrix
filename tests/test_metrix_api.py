@@ -75,6 +75,14 @@ def test_series_parser_uses_user_id_and_event_columns():
     assert df.loc[0, "Q1"] == 50
 
 
+def test_explicit_null_differs_from_missing_status_field():
+    assert metrix_fgsmh._metrix_kilpailutila({"DNF": None}) == (
+        "FINISHED",
+        None,
+    )
+    assert metrix_fgsmh._metrix_kilpailutila({}) == ("UNKNOWN", None)
+
+
 def test_series_parser_skips_rows_without_user_id():
     competition = {
         "Name": "Sjögren Tour",
@@ -149,6 +157,232 @@ def test_subcompetition_results_are_aggregated_by_user_id():
     assert df.set_index("UserID").loc["202", "Meikku Challenge"] == 83
 
 
+def test_events_order_is_aligned_by_week_number_not_events_list_index():
+    competition = {
+        "Name": "Q2",
+        "Events": [
+            {"ID": 12, "Name": "5. Talma"},
+            {"ID": 11, "Name": "4. Vols"},
+            {"ID": 10, "Name": "3. PopUp"},
+        ],
+        "TourResults": [
+            {
+                "UserID": "101",
+                "Name": "A",
+                "EventResults": [40, 41, 42, 43, 44],
+            }
+        ],
+    }
+    individual = {
+        "12": {
+            "ID": 12,
+            "Results": [
+                {"UserID": "101", "Name": "A", "Sum": 44, "Place": 1, "DNF": None}
+            ],
+        }
+    }
+
+    df, event_names, _, warnings = metrix_fgsmh.parsi_perustulokset(
+        {"Competition": competition},
+        individual_competitions=individual,
+        return_warnings=True,
+    )
+
+    assert event_names == ["3. PopUp", "4. Vols", "5. Talma"]
+    assert df.loc[0, "5. Talma"] == 44
+    assert df.loc[0, "Tila: 5. Talma"] == "FINISHED"
+    assert not warnings
+
+
+def test_aggregate_only_player_is_marked_unknown_and_not_scored():
+    competition = {
+        "Name": "Q",
+        "Events": [{"ID": 10, "Name": "1. Tali"}],
+        "TourResults": [
+            {"UserID": "24630", "Name": "Aggregate Only", "EventResults": [61]}
+        ],
+    }
+    individual = {
+        "10": {
+            "ID": 10,
+            "Results": [],
+        }
+    }
+
+    df, _, _, warnings = metrix_fgsmh.parsi_perustulokset(
+        {"Competition": competition},
+        individual_competitions=individual,
+        return_warnings=True,
+    )
+
+    assert df.loc[0, "Tila: 1. Tali"] == "UNKNOWN"
+    assert any("vain kvartaalin aggregaatissa" in warning for warning in warnings)
+    with pytest.raises(ValueError, match="tuntematon"):
+        metrix_fgsmh.laske_uudet_pisteet(df, ["1. Tali"])
+
+
+def test_subcompetition_results_are_used_when_direct_results_are_empty():
+    competition = {
+        "Name": "Q2",
+        "Events": [{"ID": 10, "Name": "3. PopUp"}],
+        "TourResults": [
+            {"UserID": "101", "Name": "A", "EventResults": [0, 0, 73]},
+            {"UserID": "202", "Name": "B", "EventResults": [0, 0, 81]},
+        ],
+    }
+    individual = {
+        "10": {
+            "ID": 10,
+            "Results": [],
+            "SubCompetitions": [
+                {
+                    "ID": 101,
+                    "Results": [
+                        {"UserID": "101", "Name": "A", "Sum": 23, "DNF": None},
+                        {"UserID": "202", "Name": "B", "Sum": 27, "DNF": None},
+                    ],
+                },
+                {
+                    "ID": 102,
+                    "Results": [
+                        {"UserID": "101", "Name": "A", "Sum": 24, "DNF": None},
+                        {"UserID": "202", "Name": "B", "Sum": 26, "DNF": None},
+                    ],
+                },
+                {
+                    "ID": 103,
+                    "Results": [
+                        {"UserID": "101", "Name": "A", "Sum": 26, "DNF": None},
+                        {"UserID": "202", "Name": "B", "Sum": 28, "DNF": None},
+                    ],
+                },
+            ],
+        }
+    }
+
+    df, event_names, _, warnings = metrix_fgsmh.parsi_perustulokset(
+        {"Competition": competition},
+        individual_competitions=individual,
+        return_warnings=True,
+    )
+    statuses = df.set_index("UserID")[f"Tila: {event_names[0]}"]
+
+    assert statuses.to_dict() == {"101": "FINISHED", "202": "FINISHED"}
+    assert df.set_index("UserID").loc["101", "3. PopUp"] == 73
+    assert not warnings
+
+
+def test_partial_subcompetition_result_is_not_confirmed_as_finished():
+    competition = {
+        "Name": "Q",
+        "Events": [{"ID": 10, "Name": "1. Testi"}],
+        "TourResults": [
+            {"UserID": "101", "Name": "A", "EventResults": [50]},
+        ],
+    }
+    individual = {
+        "10": {
+            "ID": 10,
+            "Results": [],
+            "SubCompetitions": [
+                {
+                    "ID": 101,
+                    "Results": [
+                        {"UserID": "101", "Name": "A", "Sum": 50, "DNF": None},
+                    ],
+                },
+                {"ID": 102, "Results": []},
+            ],
+        }
+    }
+
+    df, _, _, warnings = metrix_fgsmh.parsi_perustulokset(
+        {"Competition": competition},
+        individual_competitions=individual,
+        return_warnings=True,
+    )
+
+    assert df.loc[0, "Tila: 1. Testi"] == "UNKNOWN"
+    assert df.loc[0, "1. Testi"] is not None
+    assert any("aggreg" in warning.lower() for warning in warnings) is False
+
+
+def test_failed_individual_api_fetch_is_reported(monkeypatch):
+    competition = {
+        "Name": "Q",
+        "Events": [{"ID": 10, "Name": "1. Tali"}],
+        "TourResults": [
+            {"UserID": "101", "Name": "A", "EventResults": [50]}
+        ],
+    }
+
+    def failed_fetch(_event_id):
+        return None
+
+    with pytest.raises(ValueError, match="API-haku epäonnistui"):
+        metrix_fgsmh.hae_sarjan_yksittaiset_tulokset(
+            {"Competition": competition},
+            fetcher=failed_fetch,
+        )
+
+
+def test_future_cancelled_and_excluded_events_are_not_fetched():
+    competition = {
+        "Name": "Q",
+        "Events": [
+            {"ID": 10, "Name": "1. Pelattu"},
+            {"ID": 11, "Name": "2. Tuleva"},
+            {"ID": 12, "Name": "3. Peruttu"},
+        ],
+        "TourResults": [
+            {"UserID": "101", "Name": "A", "EventResults": [50, None, None]}
+        ],
+    }
+    requested = []
+
+    def fetch(event_id):
+        requested.append(event_id)
+        return {
+            "Competition": {
+                "ID": event_id,
+                "Results": [
+                    {"UserID": "101", "Name": "A", "Sum": 50, "DNF": None}
+                ],
+            }
+        }
+
+    data = metrix_fgsmh.hae_sarjan_yksittaiset_tulokset(
+        {"Competition": competition},
+        excluded_event_ids={12},
+        fetcher=fetch,
+    )
+
+    assert requested == ["10"]
+    assert set(data) == {"10"}
+
+
+@pytest.mark.parametrize("raw_status", [1, "1", 2, "2", "DNF"])
+def test_dnf_code_variants_increase_participation(raw_status):
+    competition = {
+        "Name": "Viikkokisa",
+        "Results": [
+            {"UserID": "101", "Name": "Valmis", "Sum": 50, "Place": 1, "DNF": None},
+            {
+                "UserID": "202",
+                "Name": "Keskeytti",
+                "Sum": 0,
+                "Place": 2,
+                "DNF": raw_status,
+            },
+        ],
+    }
+
+    df, event_names, _ = metrix_fgsmh.parsi_yksittainen_kisa(competition)
+    points = metrix_fgsmh.laske_uudet_pisteet(df, event_names).set_index("UserID")
+
+    assert points.loc["202", "Osallistumiset_yht"] == 1
+
+
 def test_weekly_scoring_distinguishes_dnf_dns_and_dq():
     competition = {
         "Name": "Viikkokisa",
@@ -170,7 +404,7 @@ def test_weekly_scoring_distinguishes_dnf_dns_and_dq():
         "303": "DNS",
         "404": "DSQ",
     }
-    assert current_points.loc["202", "UudetPisteet: Viikkokisa"] == 51
+    assert current_points.loc["202", "UudetPisteet: Viikkokisa"] == 1
     assert current_points.loc["202", "Osallistumiset_yht"] == 1
     assert current_points.loc["303", "Osallistumiset_yht"] == 0
     assert current_points.loc["404", "Osallistumiset_yht"] == 0
@@ -179,12 +413,36 @@ def test_weekly_scoring_distinguishes_dnf_dns_and_dq():
     assert old_points.loc["404", "Osallistumiset_yht"] == 0
 
 
+@pytest.mark.parametrize(
+    ("raw_status", "expected"),
+    [
+        (None, "FINISHED"),
+        (0, "FINISHED"),
+        ("0", "FINISHED"),
+        (1, "DNF"),
+        ("1", "DNF"),
+        (2, "DNF"),
+        ("2", "DNF"),
+        ("DNF", "DNF"),
+        ("DNS", "DNS"),
+        ("DQ", "DSQ"),
+        ("DSQ", "DSQ"),
+        ("UNKNOWN", "UNKNOWN"),
+    ],
+)
+def test_metrix_status_codes(raw_status, expected):
+    status, _ = metrix_fgsmh._metrix_kilpailutila(
+        {"DNF": raw_status}
+    )
+    assert status == expected
+
+
 def test_unknown_metrix_dnf_code_is_not_scored():
     competition = {
         "Name": "Viikkokisa",
         "Results": [
             {"UserID": "101", "Name": "Tulos", "Sum": 50, "Place": 1, "DNF": None},
-            {"UserID": "202", "Name": "Tuntematon", "Sum": 0, "Place": 2, "DNF": "1"},
+            {"UserID": "202", "Name": "Tuntematon", "Sum": 0, "Place": 2, "DNF": "9"},
         ],
     }
 
@@ -225,8 +483,8 @@ def test_quarterly_parser_excludes_cancelled_event_ids_and_vuosikokous_for_2027(
     assert event_names == ["Viikko 1"]
     assert df.loc[0, "Viikko 1"] == 50
     points = metrix_fgsmh.laske_uudet_pisteet(df, event_names).set_index("UserID")
-    assert points.loc["101", "UudetPisteet: Viikko 1"] == 101
-    assert points.loc["202", "UudetPisteet: Viikko 1"] == 51
+    assert points.loc["101", "UudetPisteet: Viikko 1"] == 100
+    assert points.loc["202", "UudetPisteet: Viikko 1"] == 1
     assert points["Osallistumiset_yht"].to_dict() == {"101": 1, "202": 1}
 
 

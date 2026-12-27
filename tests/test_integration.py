@@ -136,7 +136,7 @@ def test_main_uses_registry_default_metrix_id_when_input_is_empty(
 
     metrix_fgsmh.main([])
 
-    assert requested_ids == ["123456"]
+    assert requested_ids == ["123456", "11"]
     stored = metrix_fgsmh.lue_tulosaineisto(
         tmp_path / "data" / "2027" / "Q1.json"
     )
@@ -247,7 +247,7 @@ def test_outside_competition_does_not_modify_pro_tour_storage(
     weekly_report = pd.read_excel(workbook, sheet_name="uusi_Pisteet")
     dnf_player = weekly_report.set_index("UserID").loc[202]
     assert dnf_player["Tila: Ei Pro Touria"] == "DNF"
-    assert dnf_player["UudetPisteet: Ei Pro Touria"] == 51
+    assert dnf_player["UudetPisteet: Ei Pro Touria"] == 1
 
 
 def test_rerun_replaces_only_selected_competition(tmp_path, monkeypatch):

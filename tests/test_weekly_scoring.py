@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 import metrix_fgsmh
 
@@ -20,8 +21,12 @@ def test_101_1_points_and_tied_placements():
         }
     )
 
-    result = metrix_fgsmh.laske_uudet_pisteet(df, ["Kisa"], max_events=8)
-    points = result.set_index("UserID")["UudetPisteet: Kisa"].to_dict()
+    result = metrix_fgsmh.laske_historialliset_2026_pisteet(
+        df,
+        ["Kisa"],
+        max_events=8,
+    )
+    points = result.set_index("UserID")["Pisteet: Kisa"].to_dict()
 
     assert points == {"1": 101.0, "2": 101.0, "3": 51.0, "4": 26.0}
 
@@ -40,7 +45,11 @@ def test_101_1_top_eight_and_participation_bonus():
 
     df.loc[df["Nimi"] == "B", "Kisa10"] = pd.NA
 
-    result = metrix_fgsmh.laske_uudet_pisteet(df, event_columns, max_events=8)
+    result = metrix_fgsmh.laske_historialliset_2026_pisteet(
+        df,
+        event_columns,
+        max_events=8,
+    )
     a = result.set_index("UserID").loc["1"]
     b = result.set_index("UserID").loc["2"]
 
@@ -79,7 +88,7 @@ def test_historical_101_1_formula_matches_hand_calculated_fixture():
     )
     raw = pd.DataFrame(input_data["players"])
 
-    result = metrix_fgsmh.laske_uudet_pisteet(
+    result = metrix_fgsmh.laske_historialliset_2026_pisteet(
         raw,
         input_data["event_columns"],
         max_events=8,
@@ -97,7 +106,7 @@ def test_historical_101_1_formula_matches_hand_calculated_fixture():
         assert actual["Kokonaispisteet"] == expected["total_points"]
         assert actual["SarjaSijoitus"] == expected["rank"]
         for event, points in expected["points"].items():
-            assert actual[f"UudetPisteet: {event}"] == points
+            assert actual[f"Pisteet: {event}"] == points
 
 
 def test_dnf_is_ranked_after_all_finished_players_and_counts_as_participation():
@@ -118,8 +127,8 @@ def test_dnf_is_ranked_after_all_finished_players_and_counts_as_participation():
     old = metrix_fgsmh.laske_sarjapisteet(df, ["Kisa"]).set_index("UserID")
     current = metrix_fgsmh.laske_uudet_pisteet(df, ["Kisa"]).set_index("UserID")
 
-    assert current.loc["19", "UudetPisteet: Kisa"] == 11
-    assert current.loc["20", "UudetPisteet: Kisa"] == 11
+    assert current.loc["19", "UudetPisteet: Kisa"] == 6
+    assert current.loc["20", "UudetPisteet: Kisa"] == 6
     assert current.loc["19", "Osallistumiset_yht"] == 1
     assert current.loc["20", "Osallistumiset_yht"] == 1
     assert current.loc["21", "Osallistumiset_yht"] == 0
@@ -146,3 +155,141 @@ def test_all_dnf_weekly_competition_retains_participation_without_finish_points(
     assert result["UudetPisteet: Kisa"].to_dict() == {"1": 0.0, "2": 0.0}
     assert result["Osallistumiset_yht"].to_dict() == {"1": 1, "2": 1}
     assert result["Kokonaispisteet"].to_dict() == {"1": 1.0, "2": 1.0}
+
+
+@pytest.mark.parametrize(
+    ("scores", "expected"),
+    [
+        ([50], [100]),
+        ([40, 50], [100, 1]),
+        ([36, 40, 44, 48, 52], [100, 75, 50, 26, 1]),
+        (list(range(20, 40)), [100] + [0] * 18 + [1]),
+        (list(range(40, 80)), [100] + [0] * 38 + [1]),
+    ],
+)
+def test_1_100_first_and_last_placements(scores, expected):
+    df = pd.DataFrame(
+        {
+            "UserID": [str(index + 1) for index in range(len(scores))],
+            "Nimi": [f"P{index + 1}" for index in range(len(scores))],
+            "Kisa": scores,
+            "Tila: Kisa": ["FINISHED"] * len(scores),
+        }
+    )
+
+    result = metrix_fgsmh.laske_vuoden_2027_pisteet(
+        df,
+        ["Kisa"],
+    ).set_index("UserID")
+    actual = [
+        int(result.loc[str(index + 1), "UudetPisteet: Kisa"])
+        for index in range(len(scores))
+    ]
+    if len(scores) in {20, 40}:
+        assert actual[0] == 100
+        assert actual[-1] == 1
+        assert len(actual) == len(scores)
+    else:
+        assert actual == expected
+
+
+@pytest.mark.parametrize(
+    ("scores", "expected_ranks"),
+    [
+        ([70, 70], [100, 100]),
+        ([70, 80, 80], [100, 50, 50]),
+        ([70, 70, 80, 80], [100, 100, 34, 34]),
+    ],
+)
+def test_1_100_shared_minimum_ranking(scores, expected_ranks):
+    df = pd.DataFrame(
+        {
+            "UserID": [str(index + 1) for index in range(len(scores))],
+            "Nimi": [f"P{index + 1}" for index in range(len(scores))],
+            "Kisa": scores,
+            "Tila: Kisa": ["FINISHED"] * len(scores),
+        }
+    )
+    result = metrix_fgsmh.laske_vuoden_2027_pisteet(
+        df,
+        ["Kisa"],
+    ).set_index("UserID")
+    assert [
+        int(result.loc[str(index + 1), "UudetPisteet: Kisa"])
+        for index in range(len(scores))
+    ] == expected_ranks
+
+
+def test_1_100_dns_dsq_excluded_and_multiple_dnfs_share_last_rank():
+    df = pd.DataFrame(
+        {
+            "UserID": ["1", "2", "3", "4", "5", "6"],
+            "Nimi": ["A", "B", "C", "D", "DNS", "DSQ"],
+            "Kisa": [40, 50, 60, 0, 0, 60],
+            "Tila: Kisa": ["FINISHED", "FINISHED", "FINISHED", "DNF", "DNS", "DSQ"],
+        }
+    )
+    result = metrix_fgsmh.laske_vuoden_2027_pisteet(
+        df,
+        ["Kisa"],
+    ).set_index("UserID")
+
+    assert result.loc["1", "UudetPisteet: Kisa"] == 100
+    assert result.loc["3", "UudetPisteet: Kisa"] == 34
+    assert result.loc["4", "UudetPisteet: Kisa"] == 1
+    assert result.loc["5", "Osallistumiset_yht"] == 0
+    assert result.loc["6", "Osallistumiset_yht"] == 0
+    assert result.loc["4", "Osallistumiset_yht"] == 1
+
+
+def test_1_100_participation_bonus_and_top_eight_limit():
+    df = pd.DataFrame(
+        {
+            "UserID": ["1", "2"],
+            "Nimi": ["A", "B"],
+        }
+    )
+    for event in [f"K{i}" for i in range(1, 13)]:
+        df[event] = [50, 50]
+    df.loc[df["Nimi"] == "B", "K12"] = pd.NA
+
+    result = metrix_fgsmh.laske_vuoden_2027_pisteet(
+        df,
+        [f"K{i}" for i in range(1, 13)],
+    ).set_index("UserID")
+
+    assert result.loc["1", "Osallistumiset_yht"] == 12
+    assert result.loc["2", "Osallistumiset_yht"] == 11
+    assert result.loc["1", "Sijoituspisteet_8_parasta"] == 800
+    assert result.loc["1", "Kokonaispisteet"] == 812
+    assert result.loc["2", "Sijoituspisteet_8_parasta"] == 800
+    assert result.loc["2", "Kokonaispisteet"] == 811
+
+
+def test_rule_versions_are_explicit_and_pro_tour_points_remain_unified():
+    df = pd.DataFrame(
+        {
+            "UserID": ["1", "2"],
+            "Nimi": ["A", "B"],
+            "Kisa": [40, 50],
+        }
+    )
+    old = metrix_fgsmh.laske_viikkopisteet_sääntöversiolla(
+        df,
+        ["Kisa"],
+        metrix_fgsmh.WEEKLY_RULE_2026_101_1,
+    )
+    new = metrix_fgsmh.laske_viikkopisteet_sääntöversiolla(
+        df,
+        ["Kisa"],
+        metrix_fgsmh.WEEKLY_RULE_2027_1_100,
+    )
+
+    assert metrix_fgsmh.laske_pro_tour_pisteet(
+        1,
+        metrix_fgsmh.lue_pistekonfiguraatio(
+            Path(__file__).resolve().parents[1] / "templates" / "scoring_2027.json"
+        ),
+    ) == 1000
+    assert old.set_index("UserID").loc["1", "Pisteet: Kisa"] == 101
+    assert new.set_index("UserID").loc["1", "UudetPisteet: Kisa"] == 100

@@ -63,15 +63,46 @@ Kilpailujen sääntörakenne on määritelty ensisijaisesti
 [RULES.md](RULES.md)-tiedostossa. Tämä dokumentti kuvaa sen, miten
 nykyinen ohjelma käsittelee rekisteriä ja tuloslähteitä.
 
+Historiallisista aineistoristiriidoista tiedetään:
+
+- Q2:n 1. Tali (3557965) palautti kvartaalissa tulosarvoja, mutta
+  osakilpailun `Results` ja `SubCompetitions` eivät sisällä
+  henkilökohtaisia rivejä. Tämän oikeaa henkilökohtaista tuloslähdettä
+  ei ole vahvistettu.
+- Q4:n 7. Talvi-Tali (3805827) palautti kvartaalissa tulosarvoja,
+  mutta osakilpailun `Results`, `TourResults` ja `SubCompetitions`
+  eivät sisällä vahvistettavaa henkilökohtaista tulosaineistoa.
+
+Näitä ei korvata kvartaalin aggregaatilla. Jos myöhemmin osoitetaan
+metodiin kuuluva erillinen tuloslähde, se lisätään rekisteriin eikä
+historiallista tunnuspoikkeusta kovakoodata jäsennyspalveluun.
+
 ## 4. Weekly series scoring implementation
 
-Nykyinen lähdekoodi toteuttaa vuoden 2026 historiallisen
+Lähdekoodi erottaa eksplisiittisesti vuoden 2026 historiallisen
 101–1-vertailumallin kaavalla
-`round((100 * (N - rank + 1) / N) + 1)`. Tapahtumakohtaisessa
+`round((100 * (N - rank + 1) / N) + 1)` ja vuoden 2027 1–100-mallin
+kaavalla `round(1 + 99 * (N - rank) / (N - 1))`.
+Tapahtumakohtaisessa
 `Results`-aineistossa N muodostuu hyväksytysti suorittaneista ja
 DNF-pelaajista; DNF:t sijoitetaan hyväksyttyjen jälkeen. DNS ja DSQ
 eivät kerrytä sijoitus- tai osallistumispisteitä. Tasatulokset
 muodostetaan `method="min"`-sijoituksella.
+
+Vuoden 2027 normaali viikkokisalaskenta käyttää 1–100-kaavaa.
+Vanha vuosimallin 101–1-kaava säilytetään vertailufunktiona.
+Vanha `Sarjapisteet`-laskenta säilyttää erillisen `N - rank`-
+määrittelyn, eikä sitä sekoiteta 2026-historialliseen 101–1-kaavaan.
+
+Sarjan viikkokisan henkilökohtainen tulos ja tila haetaan, kun
+käytettävässä kvartaalissa tapahtuu tulos ja tapahtuma ei ole
+peruutettu tai Q2:n Vuosikokous-poissulun kohteena. Päättyneen
+osakilpailun `Competition.Results` on ensisijainen henkilökohtainen
+lähde. Tulokset yhdistetään `UserID`-tunnisteella. Kvartaalin
+`TourResults.EventResults` käytetään täsmäytykseen ja sarjan
+rakennekohdistukseen, ei suoran tilan päättelemiiseen. Viikkonumeron
+perusteella rakennettu järjestys säilyttää aikajärjestyksen myös
+tapauksissa, joissa Metrixin `Events`-lista on eri järjestyksessä.
 
 Metrixin kvartaalin `TourResults.EventResults`-kenttä sisältää
 kilpailukohtaisia numeerisia arvoja, mutta tarkastetuissa vastauksissa
@@ -132,6 +163,8 @@ Metrixin `DNF`-kentän koodit tulkitaan teknisesti seuraavasti:
 | `"DQ"` | DSQ | Hylätty. |
 | `0`, `"0"` | FINISHED | Yhteensopivuus vanhan Metrix-aineiston kanssa. |
 | `2`, `"2"` | DNF | Yhteensopivuus vanhan Meikku-aineiston kanssa. |
+| `1`, `"1"` | DNF | Tutkittu live-aineistossa; tarkka koodi ilman kirjainmerkkiä. |
+| `"DQ"`, `"DSQ"` | DSQ | Synteettisissä testeissä; ei ole vielä live-aineistosta varmennettu viikkokisakoodeiksi. |
 | muu arvo tai puuttuva kenttä | UNKNOWN | Ei päätellä hyväksytyksi tulokseksi; tuntematon status säilytetään tai aiheuttaa selkeän virheilmoituksen kyseisessä polussa. |
 
 Metrixin julkinen tulosrajapinnan kuvaus ei määrittele kaikkia

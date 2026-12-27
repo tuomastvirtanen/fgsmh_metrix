@@ -8,19 +8,28 @@ Tuomas Virtanen 2026-03-27
 
 - [RULES.md](RULES.md) on kilpailusääntöjen ensisijainen lähde.
 - [DESIGN.md](DESIGN.md) kuvaa nykyisen teknisen toteutuksen ja sen tunnetut erot sääntöihin.
+- [METRIX.md](METRIX.md) kuvaa Metrix-kilpailujen perustamisen ja tulosten vahvistustarkistukset.
 - [IDEAS.md](IDEAS.md) sisältää ehdotetut tulevat kehitystyöt.
 - Tämä README sisältää käyttöönotto- ja käyttöohjeet.
 
 ## Nykyinen pistelaskennan toteutus
 
-Viikkokisalaskenta käyttää tällä hetkellä vuoden 2026 historiallista
-101–1-toteutusmallia. Se laskee sijoituspisteet kaavalla
-`round((100 * (N - rank + 1) / N) + 1)`, kahdeksan parasta tulosta
-ja osallistumispisteet. Tämä on ohjelmiston nykytila ja historiallinen
-regressioperusta, ei päätös vuoden 2027 sääntökaavasta.
+Kvartaalisarjojen viikkokisojen henkilökohtaiset tulokset ja tilat
+hankitaan osakilpailujen Metrix-tunnuksilla `api.php?content=result`.
+Kvartaalin `TourResults.EventResults` käytetään täsmäytyksenä;
+pelaajat yhdistetään `UserID`-tunnisteella. Tulosta ei vahvisteta,
+jos osakilpailun haku epäonnistuu, kilpailu on tuleva/peruutettu
+tai yksittäistulos on ristiriidassa aggregaatin kanssa.
 
-Vuoden 2027 ehdotettu 1–100-kaava ei ole käytössä. Sääntöehdotus ja
-sen hyväksymistila kuvataan [RULES.md](RULES.md):ssä.
+Vuoden 2027 normaali viikkokisalaskenta käyttää hyväksyttyä 1–100-kaavaa:
+`round(1 + 99 * (N - rank) / (N - 1))`. Yhden pelaajan kilpailussa
+voittaja saa 100 pistettä; yksin viimeinen saa yhden pisteen. Kahdeksan
+parhaan sijoituspistesumman lisäksi lisätään hyväksytyt osallistumispisteet.
+
+Vuoden 2026 101–1-toteutus säilytetään historiallisena vertailumallina:
+`round((100 * (N - rank + 1) / N) + 1)`. Rinnakkaislaskenta valitaan
+eksplisiittisellä sääntöversiolla, ei tiedostonimen tai Metrix-tunnuksen
+perusteella.
 
 Vanha `Sarjapisteet`-välilehti ja nykyisen kaavan `uusi_Pisteet`-välilehti
 ovat raportin vertailuja. Niitä ei pidä käsitellä itsenäisinä vuoden 2026
@@ -40,7 +49,7 @@ mkdir -p config
 cp -n templates/competitions_2027.json config/
 cp -n templates/scoring_2027.json config/
 
-# Aja normaali interaktiivinen ajokerta
+# Aja normaali interaktiivinen ajokertaf
 uv run metrix_fgsmh.py
 
 # Laske Pro Tour vain paikallisista JSON-tulosaineistoista
