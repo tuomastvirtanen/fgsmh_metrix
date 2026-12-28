@@ -290,6 +290,9 @@ käyttöliittymäideoiden arviointia, mutta niitä ei ratkaista käyttöliittym�
 | REPORT-01 | Pro Tour -väripaletti ja tilamerkinnät | Toteutettu |
 | REPORT-02 | VIR.-sarakkeen esitystavan tarkennus | Päätettävä |
 | REPORT-03 | Erillinen Pro Tour -Excel paikallisajosta | Valinnainen jatkoidea |
+| REL-01 | Sovelluksen versionumeron automaattinen yhteys banneriin ja Python-pakettiin | Ehdotus; estää versionumeron ajantasaisuuden kuivumiseksi |
+| REL-02 | Julkaisuversiolle erillinen smoke-testikomento bannerista, CLI-valikosta ja vain-paikallista Pro Touria käyttävästä raportista | Ehdotus; ei korvaa koko testipakettia |
+| STORAGE-01 | Vanhan arkistopolun käsittelyyn vaihtoehtoinen aikaleimainen arkistonimi | Ehdotus; nykyinen varmistus estää vanhan aineiston ylikirjoituksen |
 
 ## 7. Ohje toteuttavalle agentille
 

@@ -9,6 +9,7 @@ Tuomas Virtanen 2026-03-27
 - [RULES.md](RULES.md) on kilpailusääntöjen ensisijainen lähde.
 - [DESIGN.md](DESIGN.md) kuvaa nykyisen teknisen toteutuksen ja sen tunnetut erot sääntöihin.
 - [METRIX.md](METRIX.md) kuvaa Metrix-kilpailujen perustamisen ja tulosten vahvistustarkistukset.
+- [DEPLOYMENT.md](DEPLOYMENT.md) sisältää täsmällisen tuotantoonotto-, tarkistus- ja palautusohjeen.
 - [IDEAS.md](IDEAS.md) sisältää ehdotetut tulevat kehitystyöt.
 - Tämä README sisältää käyttöönotto- ja käyttöohjeet.
 
@@ -41,7 +42,7 @@ Varmista, että koneellasi on [uv](https://docs.astral.sh/uv/) asennettuna.
 
 ```bash
 # Kloonaa repo
-git clone git@github.com:tuomastvirtanen/fgsmh_metrix.git
+git clone <repository-url> fgsmh_metrix
 cd fgsmh_metrix
 
 # Luo paikalliset asetustiedostot mallien pohjalta (vain jos ne puuttuvat)
@@ -49,7 +50,7 @@ mkdir -p config
 cp -n templates/competitions_2027.json config/
 cp -n templates/scoring_2027.json config/
 
-# Aja normaali interaktiivinen ajokertaf
+# Aja normaali interaktiivinen ajokerra
 uv run metrix_fgsmh.py
 
 # Laske Pro Tour vain paikallisista JSON-tulosaineistoista
@@ -180,8 +181,8 @@ Meikun aikaisemmin tallennettu vanhentunut JSON-aineisto ei sisältänyt
 uuden DNF-pisteytyksen edellyttämiä sijoituksia. Uudelleenlaskennan
 jälkeen todettiin:
 
-- Antti Sukava: 165 DNF-pistettä, kokonaispisteet 2005.
-- Jani Huttunen: 165 DNF-pistettä, kokonaispisteet 1140.
+- Pelaaja A: 165 DNF-pistettä, kokonaispisteet 2005.
+- Pelaaja B: 165 DNF-pistettä, kokonaispisteet 1140.
 - Sarjasijoitukset päivittyivät oikein.
 - DNF-merkintä ja DNF-pisteet näkyivät raportissa yhdessä.
 

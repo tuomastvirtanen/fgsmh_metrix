@@ -1425,9 +1425,10 @@ def nayta_logo():
     |__/       \______/  \______/ |__/     |__/|__/  |__/
     """)
     print("=" * 75)
-    print("     M E T R I X   P I S T E L A S K U R I   (v2026.04.13)")
+    print("     M E T R I X   P I S T E L A S K U R I   (v1.0.0)")
     print("=" * 75)
-    print("     Säännöt: (N-Sija) + 1p osallistuminen. Max 8 parasta kisaa.")
+    print("     Vuosi 2027: viikkopisteet 1–100, 8 parasta + osallistumiset.")
+    print("     Pro Tour: yhtenäinen D-pisteasteikko, kaikki seitsemän kisaa.")
     print("-" * 75)
 
 def hae_metrix_data(kilpailu_id):

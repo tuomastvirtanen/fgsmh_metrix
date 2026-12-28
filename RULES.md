@@ -129,8 +129,8 @@ ja Excel-raportti muodostuivat onnistuneesti.
 
 Meikun uudelleenlaskennassa:
 
-- Antti Sukava sai 165 DNF-pistettä ja kokonaispisteet 2005.
-- Jani Huttunen sai 165 DNF-pistettä ja kokonaispisteet 1140.
+- Pelaaja A sai 165 DNF-pistettä ja kokonaispisteet 2005.
+- Pelaaja B sai 165 DNF-pistettä ja kokonaispisteet 1140.
 - Sarjasijoitukset päivittyivät.
 - DNF-merkintä ja pisteet näkyivät yhdessä raportissa.
 

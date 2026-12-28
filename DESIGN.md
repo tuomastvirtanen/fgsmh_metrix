@@ -133,8 +133,8 @@ muodostuivat onnistuneesti.
 
 Meikun aiemmin tallennettu vanhentunut JSON-aineisto ei sisältänyt
 uuden DNF-pisteytyksen edellyttämiä sijoituksia. Uudelleenlaskennan
-jälkeen Antti Sukava sai 165 DNF-pistettä ja 2005 kokonaispistettä;
-Jani Huttunen sai 165 DNF-pistettä ja 1140 kokonaispistettä.
+jälkeen Pelaaja A sai 165 DNF-pistettä ja 2005 kokonaispistettä;
+Pelaaja B sai 165 DNF-pistettä ja 1140 kokonaispistettä.
 Sarjasijoitukset päivittyivät ja DNF-merkintä näkyi raportissa.
 
 Tulos on todellisen aineiston hyväksymistestaus, ei vuoden 2026
