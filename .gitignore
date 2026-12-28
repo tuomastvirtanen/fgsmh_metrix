@@ -11,4 +11,13 @@ wheels/
 
 *.xlsx
 *.csv
+.pytest_cache/
+*.tmp
+*.log
+.env
+.env.*
+secrets*.json
 .DS_Store
+/config/
+/data/
+/excel-export/

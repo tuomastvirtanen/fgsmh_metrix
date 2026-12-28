@@ -1,0 +1,45 @@
+{
+  "season": 2027,
+  "default_competition": "Q1",
+  "competitions": {
+    "Q1": {
+      "metrix_id": null,
+      "type": "series",
+      "status": "upcoming",
+      "cancelled_event_ids": []
+    },
+    "Q2": {
+      "metrix_id": null,
+      "type": "series",
+      "status": "upcoming",
+      "cancelled_event_ids": []
+    },
+    "Q3": {
+      "metrix_id": null,
+      "type": "series",
+      "status": "upcoming",
+      "cancelled_event_ids": []
+    },
+    "Q4": {
+      "metrix_id": null,
+      "type": "series",
+      "status": "upcoming",
+      "cancelled_event_ids": []
+    },
+    "SJOGREN": {
+      "metrix_id": null,
+      "type": "single",
+      "status": "upcoming"
+    },
+    "VUOSIKOKOUS": {
+      "metrix_id": null,
+      "type": "single",
+      "status": "upcoming"
+    },
+    "MEIKKU": {
+      "metrix_id": null,
+      "type": "single",
+      "status": "upcoming"
+    }
+  }
+}
